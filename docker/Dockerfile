@@ -21,8 +21,8 @@ RUN apt-get update \
         whois \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt constraints.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -c constraints.txt
 
 # Application code stays root-owned and read-only for the bot user.
 COPY . .

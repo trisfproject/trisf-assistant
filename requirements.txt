@@ -1,10 +1,17 @@
+# Direct runtime dependencies, pinned to the versions resolved and audited on
+# 2026-12-25 for Python 3.11 (python:3.11.18-slim-bookworm).
+# Transitive dependencies are pinned in constraints.txt; install with:
+#   pip install -r requirements.txt -c constraints.txt
+# python-telegram-bot stays on 20.7 (it also fixes httpx to the 0.25 series).
 python-telegram-bot==20.7
-aiohttp
-pymysql
-python-dotenv
-cryptography
-cloudflare
-dnspython
-ipwhois
-httpx
-requests
+aiohttp==3.14.5
+PyMySQL==1.2.4
+python-dotenv==1.2.4
+# Not imported by the app, but PyMySQL needs it for MySQL 8 caching_sha2_password
+# authentication (the default for mysql:8).
+cryptography==51.0.1
+cloudflare==5.11.0
+# Not imported by the app directly; required by ipwhois.
+dnspython==2.9.2
+ipwhois==1.3.0
+httpx==0.25.2
