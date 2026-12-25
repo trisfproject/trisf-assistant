@@ -4,7 +4,9 @@ import ipaddress
 import re
 import socket
 import subprocess
+import threading
 import time
+from collections import deque
 from urllib.parse import urljoin, urlparse
 
 import aiohttp
@@ -333,6 +335,80 @@ async def resolve_for_probe(host, privileged):
     return addresses[0][1].split("%", 1)[0]
 
 
+class SlidingWindowLimiter:
+    """In-memory per-key limiter with several sliding windows.
+
+    try_acquire() checks every window and records the request in one step
+    with no await in between, so concurrent handlers cannot exceed a limit.
+    Rejected calls are not recorded. Entries older than the longest window
+    are dropped, and idle keys are removed by a periodic sweep.
+    """
+
+    def __init__(self, limits, clock=time.monotonic, sweep_interval=60):
+        self.limits = tuple(sorted(limits))  # ((window_seconds, max_requests), ...)
+        self.horizon = max(window for window, _ in self.limits)
+        self.clock = clock
+        self.sweep_interval = sweep_interval
+        self._hits = {}
+        self._last_sweep = clock()
+        self._lock = threading.Lock()
+
+    def _prune(self, stamps, now):
+        while stamps and now - stamps[0] >= self.horizon:
+            stamps.popleft()
+
+    def sweep(self, now=None):
+        now = self.clock() if now is None else now
+        for key in list(self._hits):
+            stamps = self._hits[key]
+            self._prune(stamps, now)
+            if not stamps:
+                del self._hits[key]
+        self._last_sweep = now
+
+    def try_acquire(self, key):
+        """Returns 0 if the request is allowed and recorded, otherwise the
+        number of seconds to wait."""
+        with self._lock:
+            now = self.clock()
+            if now - self._last_sweep >= self.sweep_interval:
+                self.sweep(now)
+            stamps = self._hits.get(key)
+            if stamps is None:
+                stamps = deque()
+            self._prune(stamps, now)
+            wait = 0.0
+            for window, maximum in self.limits:
+                recent = [t for t in stamps if now - t < window]
+                if len(recent) >= maximum:
+                    wait = max(wait, recent[-maximum] + window - now)
+            if wait > 0:
+                if not stamps:
+                    self._hits.pop(key, None)
+                return max(1, int(wait) + (1 if wait % 1 else 0))
+            stamps.append(now)
+            self._hits[key] = stamps
+            return 0
+
+
+# Applies to /ping, /dns and /whois together, per Telegram user. Superusers
+# are limited as well.
+NETWORK_RATE_LIMITS = ((60, 5), (600, 20))
+network_limiter = SlidingWindowLimiter(NETWORK_RATE_LIMITS)
+
+
+async def enforce_rate_limit(update):
+    """Call after input and authorization checks, before any DNS or process.
+    Returns False (after replying) when the user is over the limit."""
+    wait = network_limiter.try_acquire(update.effective_user.id)
+    if wait:
+        await update.message.reply_text(
+            f"⏳ Too many requests. Try again in {wait}s."
+        )
+        return False
+    return True
+
+
 async def ping_command(update, context):
     if not await check_group(update):
         return
@@ -350,9 +426,13 @@ async def ping_command(update, context):
     try:
         if kind == "ip":
             check_address(target, privileged)
-            destination = target
         else:
             check_hostname(target, privileged)
+        if not await enforce_rate_limit(update):
+            return
+        if kind == "ip":
+            destination = target
+        else:
             destination = await resolve_for_probe(target, privileged)
         returncode, stdout, _stderr = await run_command(
             ["ping", "-c", "1", "-W", "2", destination],
@@ -407,6 +487,8 @@ async def dns_command(update, context):
     except NotAllowedError:
         failure, records = "destination not allowed", []
     else:
+        if not await enforce_rate_limit(update):
+            return
         # Fixed dig options and no user-controlled server or flags.
         command = ["dig", "+short", "+time=2", "+tries=1"]
         if not privileged:
@@ -510,6 +592,8 @@ async def whois_command(update, context):
     except NotAllowedError:
         lines, failure = [], "destination not allowed"
     else:
+        if not await enforce_rate_limit(update):
+            return
         returncode, stdout, _stderr = await run_command(["whois", target], timeout=8)
         lines = [
             line.strip()
