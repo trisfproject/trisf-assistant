@@ -3,3 +3,7 @@ __pycache__/
 *.log
 notes_backup.json
 .codex
+.pytest_cache/
+.ruff_cache/
+*.py[cod]
+tests/
