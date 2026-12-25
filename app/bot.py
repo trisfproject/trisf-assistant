@@ -1,6 +1,9 @@
 import os
+import json
 import logging
+import re
 import sys
+import urllib.parse
 import contextlib
 import asyncio
 
@@ -70,18 +73,103 @@ LOG_FILE = "/app/logs/bot.log"
 logger = logging.getLogger(__name__)
 
 
+LOG_FORMAT = "%(asctime)s %(levelname)s [%(name)s] %(message)s"
+
+# Environment variables whose values must never appear in logs.
+SECRET_ENV_NAMES = (
+    "BOT_TOKEN",
+    "DB_PASS",
+    "MYSQL_PASSWORD",
+    "MYSQL_ROOT_PASSWORD",
+    "CF_API_TOKEN",
+)
+MIN_SECRET_LENGTH = 4  # shorter values would corrupt ordinary log text
+REDACTED = "<redacted>"
+
+# Telegram Bot API URLs: https://api.telegram.org/bot<TOKEN>/method
+TELEGRAM_URL_RE = re.compile(
+    r"(api\.telegram\.org/(?:file/)?bot)[^/\s'\"?#]+", re.IGNORECASE
+)
+# Bot token shape: <bot id>:<35 character secret>
+TELEGRAM_TOKEN_RE = re.compile(r"\d{6,}:[A-Za-z0-9_-]{25,}")
+KEY_VALUE_RE = re.compile(
+    r"(?i)\b(password|passwd|secret|api[_-]?key|token)(\s*[=:]\s*)(['\"]?)"
+    r"[^\s,;&'\"]+"
+)
+BEARER_RE = re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+")
+
+
+def collect_secret_values(environ):
+    """Map every literal form a configured secret could take in a log line."""
+    values = {}
+    for name in SECRET_ENV_NAMES:
+        value = environ.get(name) or ""
+        if len(value) < MIN_SECRET_LENGTH:
+            continue
+        for form in {
+            value,
+            urllib.parse.quote(value, safe=""),
+            urllib.parse.quote_plus(value),
+            repr(value)[1:-1],
+            json.dumps(value)[1:-1],
+        }:
+            values[form] = name
+    return values
+
+
+def build_redactor(environ):
+    values = collect_secret_values(environ)
+    literal_re = None
+    if values:
+        ordered = sorted(values, key=len, reverse=True)
+        literal_re = re.compile("|".join(re.escape(v) for v in ordered))
+
+    def redact(text):
+        if literal_re is not None:
+            text = literal_re.sub(
+                lambda m: f"<redacted:{values[m.group(0)]}>", text
+            )
+        text = TELEGRAM_URL_RE.sub(lambda m: m.group(1) + REDACTED, text)
+        text = TELEGRAM_TOKEN_RE.sub(REDACTED, text)
+        text = BEARER_RE.sub(lambda m: m.group(1) + REDACTED, text)
+        return KEY_VALUE_RE.sub(
+            lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}{REDACTED}", text
+        )
+
+    return redact
+
+
+class RedactingFormatter(logging.Formatter):
+    """Redacts the complete rendered record: message, arguments, traceback."""
+
+    def __init__(self, fmt, redact):
+        super().__init__(fmt)
+        self._redact = redact
+
+    def format(self, record):
+        return self._redact(super().format(record))
+
+
 def configure_logging():
     os.makedirs(os.path.dirname(LOG_FILE), exist_ok=True)
 
+    handlers = [
+        logging.FileHandler(LOG_FILE, encoding="utf-8"),
+        logging.StreamHandler(sys.stdout),
+    ]
+    formatter = RedactingFormatter(LOG_FORMAT, build_redactor(os.environ))
+    for handler in handlers:
+        handler.setFormatter(formatter)
+
     logging.basicConfig(
         level=logging.INFO,
-        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-        handlers=[
-            logging.FileHandler(LOG_FILE, encoding="utf-8"),
-            logging.StreamHandler(sys.stdout),
-        ],
+        handlers=handlers,
         force=True,
     )
+    # httpx logs every request URL at INFO, and Telegram URLs contain the
+    # bot token. Keep these libraries quiet; redaction is the second layer.
+    for name in ("httpx", "httpcore", "hpack"):
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 # =========================================================
