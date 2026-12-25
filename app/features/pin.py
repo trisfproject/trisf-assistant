@@ -3,6 +3,8 @@ import asyncio
 from telegram import Update
 from telegram.ext import ContextTypes
 
+from app.runtime import check_group
+
 from app.permissions import is_superuser, is_writer
 
 
@@ -81,6 +83,8 @@ async def pin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    if not await check_group(update):
+        return
     if not await can_pin(context, chat.id, user_id):
         await message.reply_text(
             "⛔ You don't have permission to pin messages."
@@ -158,6 +162,8 @@ async def unpin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    if not await check_group(update):
+        return
     if not await can_pin(context, chat.id, user_id):
         await message.reply_text(
             "⛔ You don't have permission to unpin messages."

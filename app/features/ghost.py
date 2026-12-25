@@ -2,7 +2,7 @@ from telegram import Update
 from telegram.ext import ContextTypes
 
 from app.features.approvals import is_approved_user
-from app.runtime import is_admin
+from app.runtime import check_group, is_admin
 
 
 def _command_body(message_text):
@@ -24,6 +24,8 @@ async def ghost_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not message or not user or not chat:
         return
 
+    if not await check_group(update):
+        return
     if (
         not await is_admin(update, context)
         and not is_approved_user(user.id, chat.id)

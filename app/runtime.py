@@ -50,7 +50,7 @@ def is_group_allowed(chat):
 
 def is_restricted_mode_blocked(chat, user):
     return (
-        BOT_MODE == "restricted"
+        BOT_MODE != "open"
         and not is_superuser(user)
         and not is_group_allowed(chat)
     )
@@ -82,9 +82,12 @@ async def is_admin(update, context):
         )
         return False
 
-    admins = await context.bot.get_chat_administrators(
-        update.effective_chat.id
-    )
+    try:
+        admins = await context.bot.get_chat_administrators(
+            update.effective_chat.id
+        )
+    except Exception:
+        return False
 
     return any(
         admin.user.id == update.effective_user.id

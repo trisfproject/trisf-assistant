@@ -1,6 +1,8 @@
 from telegram import Update
 from telegram.ext import CommandHandler, ContextTypes
 
+from app.runtime import check_group
+
 
 async def resolve_target_user(update, context):
     if update.message.reply_to_message:
@@ -38,6 +40,8 @@ async def promote_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    if not await check_group(update):
+        return
     if not await is_group_admin(update, context):
         await update.message.reply_text(
             "⛔ Only Telegram group admins can promote users."
@@ -118,6 +122,8 @@ async def demote_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    if not await check_group(update):
+        return
     if not await is_group_admin(update, context):
         await update.message.reply_text(
             "⛔ Only Telegram group admins can demote users."
@@ -186,6 +192,8 @@ async def admins_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    if not await check_group(update):
+        return
     if not await is_group_admin(update, context):
         await update.message.reply_text(
             "⛔ Only Telegram group admins can view admin list."

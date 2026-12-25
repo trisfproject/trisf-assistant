@@ -1,6 +1,8 @@
 from telegram import Update
 from telegram.ext import ContextTypes
 
+from app.runtime import check_group
+
 
 async def is_group_admin(update, context):
     member = await context.bot.get_chat_member(
@@ -53,6 +55,8 @@ async def kick_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    if not await check_group(update):
+        return
     if not await is_group_admin(update, context):
         await update.message.reply_text(
             "⛔ Only admins can remove users."
@@ -113,6 +117,8 @@ async def ban_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    if not await check_group(update):
+        return
     if not await is_group_admin(update, context):
         await update.message.reply_text(
             "⛔ Only admins can ban users."
@@ -168,6 +174,8 @@ async def unban_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    if not await check_group(update):
+        return
     if not await is_group_admin(update, context):
         await update.message.reply_text(
             "⛔ Only admins can unban users."

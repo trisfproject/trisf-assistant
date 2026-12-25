@@ -2,6 +2,8 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
 from app.permissions import is_superuser
+from app.runtime import OWNER_CONTACT, check_group, is_restricted_mode_blocked
+from app.messages import GROUP_NOT_ALLOWED
 
 
 async def can_view_admin(context, chat_id, user_id):
@@ -86,6 +88,8 @@ def submenu_keyboard():
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await check_group(update):
+        return
     user_id = update.effective_user.id
     chat_id = update.effective_chat.id if update.effective_chat else None
     show_admin = await can_view_admin(context, chat_id, user_id)
@@ -99,11 +103,18 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def help_button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    await query.answer()
+    if not query or not query.from_user or not query.message or not query.message.chat:
+        if query:
+            await query.answer()
+        return
 
     data = query.data
     user_id = query.from_user.id
-    chat_id = query.message.chat.id if query.message and query.message.chat else None
+    chat_id = query.message.chat.id
+    if is_restricted_mode_blocked(chat_id, user_id):
+        await query.answer(GROUP_NOT_ALLOWED(OWNER_CONTACT), show_alert=True)
+        return
+    await query.answer()
     show_admin = await can_view_admin(context, chat_id, user_id)
     show_admin_management = await is_telegram_group_admin(context, chat_id, user_id)
 

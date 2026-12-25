@@ -3,6 +3,8 @@ from datetime import datetime, timedelta, timezone
 from telegram import Update
 from telegram.ext import ContextTypes
 
+from app.runtime import check_group
+
 
 async def is_group_admin(update, context):
     member = await context.bot.get_chat_member(
@@ -23,6 +25,8 @@ async def purge_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    if not await check_group(update):
+        return
     if not await is_group_admin(update, context):
         await message.reply_text(
             "⛔ Only admins can purge messages."
