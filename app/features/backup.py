@@ -1,7 +1,7 @@
 import datetime
+import io
 import json
 import os
-import tempfile
 
 from app.db import conn
 from app.messages import ACCESS_DENIED
@@ -10,6 +10,81 @@ from app.runtime import check_group
 
 
 IMPORT_WAITING = set()
+BACKUP_FORMAT = "trisf-assistant-backup"
+SUPPORTED_VERSION = 1
+MAX_RECORDS_PER_TABLE = 10000
+MAX_RECORDS_TOTAL = 30000
+INT32 = 2**31
+INT64 = 2**63
+DEFAULT_MAX_BACKUP_BYTES = 10 * 1024 * 1024
+
+
+def max_backup_bytes():
+    try:
+        value = int(os.getenv("BACKUP_MAX_BYTES", DEFAULT_MAX_BACKUP_BYTES))
+    except ValueError:
+        return DEFAULT_MAX_BACKUP_BYTES
+    return value if value > 0 else DEFAULT_MAX_BACKUP_BYTES
+
+
+class BackupError(Exception):
+    """Validation failure. The message is safe to show to users."""
+
+
+INVALID_FORMAT = "Invalid backup format"
+TOO_LARGE = "Backup file is too large"
+BAD_VERSION = "Unsupported backup version"
+WRONG_GROUP = "Backup does not belong to this group"
+
+# column -> (kind, required, max length). Unlisted columns are rejected.
+COLUMN_RULES = {
+    "notes": {
+        "chat_id": ("int64", False, None),
+        "key_name": ("str", True, 64),
+        "content": ("str", True, None),
+        "created_by": ("int64", False, None),
+        "created_at": ("datetime", False, None),
+        "updated_at": ("datetime", False, None),
+    },
+    "todos": {
+        "id": ("int32", False, None),
+        "chat_id": ("int64", False, None),
+        "task": ("str", True, None),
+        "created_by": ("int64", False, None),
+        "completed": ("bool", False, None),
+        "created_at": ("datetime", False, None),
+    },
+    "reminders": {
+        "id": ("int32", False, None),
+        "chat_id": ("int64", False, None),
+        "user_id": ("int64", True, None),
+        "message": ("str", True, None),
+        "remind_at": ("datetime", True, None),
+        "sent": ("bool", False, None),
+    },
+    "approvals": {
+        "chat_id": ("int64", False, None),
+        "user_id": ("int64", True, None),
+        "username": ("str", False, 64),
+        "full_name": ("str", False, 128),
+        "approved_at": ("datetime", False, None),
+    },
+    "allowed_groups": {
+        "chat_id": ("int64", False, None),
+        "added_at": ("datetime", False, None),
+    },
+    "oncall_status": {
+        "chat_id": ("int64", False, None),
+        "user_id": ("int64", False, None),
+        "username": ("str", False, None),
+        "updated_at": ("datetime", False, None),
+    },
+}
+UNIQUE_KEYS = {
+    "notes": ("key_name",),
+    "approvals": ("user_id",),
+}
+ONE_ROW_TABLES = ("allowed_groups", "oncall_status")
 EXPORT_TABLE_KEYS = (
     "notes",
     "todos",
@@ -146,23 +221,120 @@ def build_backup(chat, all_groups=False):
     return data
 
 
-def validate_backup(data):
-    if not isinstance(data, dict):
-        return False
-    if data.get("format") != "trisf-assistant-backup":
-        return False
+def is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def check_value(kind, required, max_len, value):
+    """Return the validated value or raise BackupError."""
+    if value is None or value == "":
+        if required:
+            raise BackupError(INVALID_FORMAT)
+        return None
+    if kind == "int64":
+        ok = is_int(value) and -INT64 <= value < INT64
+    elif kind == "int32":
+        ok = is_int(value) and -INT32 <= value < INT32
+    elif kind == "bool":
+        ok = isinstance(value, bool) or (is_int(value) and value in (0, 1))
+    elif kind == "str":
+        ok = isinstance(value, str) and (max_len is None or len(value) <= max_len)
+    elif kind == "datetime":
+        ok = isinstance(value, str) and len(value) <= 32
+        if ok:
+            try:
+                datetime.datetime.fromisoformat(value)
+            except ValueError:
+                ok = False
+    else:
+        ok = False
+    if not ok:
+        raise BackupError(INVALID_FORMAT)
+    return value
+
+
+def validate_backup(data, chat):
+    """Validate a parsed backup for restoring into `chat`.
+
+    Returns {table_key: [rows]} containing only rows owned by `chat`.
+    Raises BackupError. Never touches the database.
+    """
+    if not isinstance(data, dict) or data.get("format") != BACKUP_FORMAT:
+        raise BackupError(INVALID_FORMAT)
+    version = data.get("version")
+    if not is_int(version):
+        raise BackupError(INVALID_FORMAT)
+    if version != SUPPORTED_VERSION:
+        raise BackupError(BAD_VERSION)
     tables = data.get("tables")
     if not isinstance(tables, dict):
-        return False
-
+        raise BackupError(INVALID_FORMAT)
+    if any(key not in COLUMN_RULES for key in tables):
+        raise BackupError(INVALID_FORMAT)
     for key in EXPORT_TABLE_KEYS:
-        if key not in tables or not isinstance(tables[key], list):
-            return False
-
+        if not isinstance(tables.get(key), list):
+            raise BackupError(INVALID_FORMAT)
     if "allowed_groups" in tables and not isinstance(tables["allowed_groups"], list):
-        return False
+        raise BackupError(INVALID_FORMAT)
+    total = sum(len(rows) for rows in tables.values())
+    if total > MAX_RECORDS_TOTAL or any(
+        len(rows) > MAX_RECORDS_PER_TABLE for rows in tables.values()
+    ):
+        raise BackupError(INVALID_FORMAT)
 
-    return True
+    scope = data.get("scope")
+    if scope == "chat":
+        if not is_int(data.get("chat_id")) or data["chat_id"] != chat:
+            raise BackupError(WRONG_GROUP)
+    elif scope != "all":
+        raise BackupError(INVALID_FORMAT)
+
+    result = {}
+    kept = 0
+    for key, rows in tables.items():
+        rules = COLUMN_RULES[key]
+        clean_rows = []
+        seen = set()
+        for row in rows:
+            if not isinstance(row, dict) or any(col not in rules for col in row):
+                raise BackupError(INVALID_FORMAT)
+            clean = {
+                col: check_value(*rules[col], row.get(col))
+                for col in rules
+            }
+            row_chat = clean["chat_id"]
+            if scope == "chat":
+                if row_chat is not None and row_chat != chat:
+                    raise BackupError(WRONG_GROUP)
+            else:
+                if row_chat is None:
+                    raise BackupError(INVALID_FORMAT)
+                if row_chat != chat:
+                    continue
+            unique = UNIQUE_KEYS.get(key)
+            if unique:
+                marker = tuple(clean[col] for col in unique)
+                if marker in seen:
+                    raise BackupError(INVALID_FORMAT)
+                seen.add(marker)
+            clean_rows.append(clean)
+        if key in ONE_ROW_TABLES and len(clean_rows) > 1:
+            raise BackupError(INVALID_FORMAT)
+        kept += len(clean_rows)
+        result[key] = clean_rows
+    if scope == "all" and kept == 0:
+        raise BackupError(WRONG_GROUP)
+    return result
+
+
+def parse_backup(payload, chat):
+    if len(payload) > max_backup_bytes():
+        raise BackupError(TOO_LARGE)
+    try:
+        data = json.loads(bytes(payload).decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise BackupError(INVALID_FORMAT)
+    return validate_backup(data, chat)
 
 
 def delete_existing_rows(key, chat):
@@ -203,29 +375,20 @@ async def export_handler(update, context):
     if not is_superuser(update.effective_user.id):
         await update.message.reply_text(ACCESS_DENIED)
         return
-
     if not await check_group(update):
         return
-
     all_groups = bool(context.args and context.args[0].lower() == "all")
-
     await update.message.reply_text("📦 Export started")
-
     chat = update.effective_chat.id
     data = build_backup(chat, all_groups=all_groups)
     filename = f"trisf-assistant-backup-{datetime.date.today().isoformat()}.json"
-    path = os.path.join(tempfile.gettempdir(), filename)
-
-    with open(path, "w", encoding="utf-8") as backup_file:
-        json.dump(data, backup_file, ensure_ascii=False, indent=2)
-
-    with open(path, "rb") as backup_file:
-        await update.message.reply_document(
-            document=backup_file,
-            filename=filename,
-        )
-
-    os.remove(path)
+    backup_file = io.BytesIO(
+        json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
+    )
+    await update.message.reply_document(
+        document=backup_file,
+        filename=filename,
+    )
     await update.message.reply_text("✅ Export completed")
 
 
@@ -233,10 +396,8 @@ async def import_handler(update, context):
     if not is_superuser(update.effective_user.id):
         await update.message.reply_text(ACCESS_DENIED)
         return
-
     if not await check_group(update):
         return
-
     IMPORT_WAITING.add((update.effective_chat.id, update.effective_user.id))
     await update.message.reply_text("📦 Send a backup JSON file to restore")
 
@@ -244,65 +405,56 @@ async def import_handler(update, context):
 async def import_document_handler(update, context):
     if not update.message or not update.message.document:
         return
-
     chat = update.effective_chat.id
     user = update.effective_user.id
     wait_key = (chat, user)
-
     if wait_key not in IMPORT_WAITING:
         return
-
+    # A waiting entry is consumed by the first document, valid or not.
+    IMPORT_WAITING.discard(wait_key)
     if not is_superuser(user):
-        IMPORT_WAITING.discard(wait_key)
         await update.message.reply_text(ACCESS_DENIED)
         return
-
     if not await check_group(update):
-        IMPORT_WAITING.discard(wait_key)
         return
-
     document = update.message.document
-    if not document.file_name or not document.file_name.endswith(".json"):
-        IMPORT_WAITING.discard(wait_key)
-        await update.message.reply_text("❌ Invalid backup format")
+    if not document.file_name or not document.file_name.lower().endswith(".json"):
+        await update.message.reply_text(f"❌ {INVALID_FORMAT}")
         return
-
+    if document.file_size is not None and document.file_size > max_backup_bytes():
+        await update.message.reply_text(f"❌ {TOO_LARGE}")
+        return
     try:
         telegram_file = await document.get_file()
         payload = await telegram_file.download_as_bytearray()
-        data = json.loads(payload.decode("utf-8"))
     except Exception:
-        IMPORT_WAITING.discard(wait_key)
-        await update.message.reply_text("❌ Invalid backup format")
+        await update.message.reply_text(f"❌ {INVALID_FORMAT}")
         return
-
-    if not validate_backup(data):
-        IMPORT_WAITING.discard(wait_key)
-        await update.message.reply_text("❌ Invalid backup format")
-        return
-
-    tables = data["tables"]
-    await update.message.reply_text("📦 Import started")
-
     try:
-        cursor = conn.cursor()
+        tables = parse_backup(payload, chat)
+    except BackupError as exc:
+        await update.message.reply_text(f"❌ {exc}")
+        return
+    except Exception:
+        await update.message.reply_text(f"❌ {INVALID_FORMAT}")
+        return
+    await update.message.reply_text("📦 Import started")
+    cursor = conn.cursor()
+    try:
         cursor.execute("START TRANSACTION")
-
         for key, _label in PROGRESS_LABELS:
             if key not in tables:
                 continue
             delete_existing_rows(key, chat)
             insert_rows(key, tables[key], chat)
-
         cursor.execute("COMMIT")
     except Exception:
-        conn.cursor().execute("ROLLBACK")
-        IMPORT_WAITING.discard(wait_key)
-        await update.message.reply_text("❌ Invalid backup format")
+        try:
+            conn.cursor().execute("ROLLBACK")
+        except Exception:
+            pass
+        await update.message.reply_text("❌ Import failed. No changes were made.")
         return
-
-    IMPORT_WAITING.discard(wait_key)
-
     progress = "\n".join(
         f"📦 {label} completed"
         for key, label in PROGRESS_LABELS
