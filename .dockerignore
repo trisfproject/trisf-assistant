@@ -1,0 +1,14 @@
+# Keep secrets and development artifacts out of the build context and image.
+.git
+.gitignore
+.env
+.env.*
+config/.env.example
+**/__pycache__
+*.py[cod]
+.pytest_cache
+.ruff_cache
+tests
+*.log
+notes_backup.json
+.codex

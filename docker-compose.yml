@@ -1,25 +1,61 @@
 version: "3.8"
 
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   trisf-assistant:
     build:
       context: .
       dockerfile: docker/Dockerfile
     container_name: trisf-assistant
-    restart: always
-    env_file:
-      - ./.env
+    restart: unless-stopped
+    # Only the variables the bot reads are passed in (values come from .env).
+    # MYSQL_* initialization variables, including MYSQL_ROOT_PASSWORD, are
+    # deliberately not passed. Variables unset in .env are simply omitted.
+    environment:
+      - BOT_TOKEN
+      - BOT_MODE
+      - OWNER_CONTACT
+      - SUPERUSER_IDS
+      - DB_HOST
+      - DB_NAME
+      - DB_USER  # application account, never root
+      - DB_PASS
+      - DB_CONNECT_RETRIES
+      - DB_CONNECT_RETRY_DELAY
+      - BACKUP_MAX_BYTES
+      - CF_API_TOKEN
     depends_on:
       - db
     volumes:
+      # Must be writable by UID/GID 10001 (the bot runs as non-root).
       - /mnt/nfs/docker/trisf-assistant/logs:/app/logs
-
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_RAW  # required by /ping
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+    logging: *default-logging
   db:
     image: mysql:8
     container_name: trisf-assistant-db
-    restart: always
-    env_file:
-      - ./.env
+    restart: unless-stopped
+    # No env_file: the bot token and other bot settings must not reach MySQL.
+    # The MYSQL_* values below are interpolated from .env.
     environment:
       MYSQL_DATABASE: ${MYSQL_DATABASE}
       MYSQL_USER: ${MYSQL_USER}
@@ -28,3 +64,11 @@ services:
     volumes:
       - /mnt/nfs/docker/trisf-assistant/mysql:/var/lib/mysql
       - ./sql/schema.sql:/docker-entrypoint-initdb.d/schema.sql
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 1G
+    logging: *default-logging
