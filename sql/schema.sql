@@ -42,7 +42,13 @@ CREATE TABLE reminders (
  user_id BIGINT,
  message TEXT,
  remind_at DATETIME,
- sent BOOLEAN DEFAULT FALSE
+ sent BOOLEAN DEFAULT FALSE,
+ status VARCHAR(16) NOT NULL DEFAULT 'pending',
+ attempts INT NOT NULL DEFAULT 0,
+ next_attempt_at DATETIME NULL,
+ claimed_at DATETIME NULL,
+ claim_token VARCHAR(32) NULL,
+ INDEX idx_reminders_due (sent, status, remind_at)
 );
 
 CREATE TABLE todos (
