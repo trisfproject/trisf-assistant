@@ -10,6 +10,7 @@ from urllib.parse import urljoin, urlparse
 import aiohttp
 import aiohttp.abc
 
+from app.permissions import is_superuser
 from app.runtime import check_group
 
 
@@ -182,57 +183,196 @@ def first_line(value, fallback):
     return text.splitlines()[0]
 
 
+# --- /ping, /dns, /whois -------------------------------------------------
+# Controlled resolver for /dns lookups by non-superusers, so the bot's own
+# (possibly internal) DNS view is not exposed. Superusers use the system
+# resolver for troubleshooting.
+DNS_RESOLVER = "1.1.1.1"
+MAX_OUTPUT_BYTES = 64 * 1024
+HOSTNAME_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+METADATA_HOSTNAMES = {"metadata", "metadata.google.internal"}
+METADATA_ADDRESSES = {
+    ipaddress.ip_address("169.254.169.254"),
+    ipaddress.ip_address("fd00:ec2::254"),
+    ipaddress.ip_address("100.100.100.200"),
+    ipaddress.ip_address("168.63.129.16"),
+}
+
+
+class TargetError(Exception):
+    pass
+
+
+class NotAllowedError(Exception):
+    pass
+
+
+def unwrap_ip(ip):
+    if ip.version == 6:
+        if ip.ipv4_mapped is not None:
+            return ip.ipv4_mapped
+        if ip in NAT64_PREFIX:
+            return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return ip
+
+
+def parse_target(value):
+    """Return ("ip", normalized) or ("host", ascii hostname); raise TargetError.
+
+    Anything that is not a plain hostname or IP literal is rejected, so a
+    value can never look like a command option (leading - or +) or a dig
+    server (@).
+    """
+    if not value or len(value) > 255 or "%" in value:
+        raise TargetError("invalid target")
+    try:
+        return "ip", str(ipaddress.ip_address(value))
+    except ValueError:
+        pass
+    try:
+        host = value.encode("idna").decode("ascii")
+    except UnicodeError:
+        raise TargetError("invalid target")
+    host = host.rstrip(".").lower()
+    labels = host.split(".")
+    if not host or len(host) > 253:
+        raise TargetError("invalid target")
+    if not all(HOSTNAME_LABEL_RE.match(label) for label in labels):
+        raise TargetError("invalid target")
+    if labels[-1].isdigit():
+        # Numeric shorthand such as 127.1 or 2130706433 is not a hostname.
+        raise TargetError("invalid target")
+    return "host", host
+
+
+def check_hostname(host, privileged):
+    if host in METADATA_HOSTNAMES:
+        raise NotAllowedError
+    if (host == "localhost" or host.endswith(".localhost")) and not privileged:
+        raise NotAllowedError
+
+
+def check_address(value, privileged):
+    ip = unwrap_ip(ipaddress.ip_address(value.split("%", 1)[0]))
+    if ip in METADATA_ADDRESSES:
+        raise NotAllowedError
+    if is_blocked_ip(str(ip)) and not privileged:
+        raise NotAllowedError
+
+
+def failure_reason(returncode, default):
+    if returncode == 127:
+        return "tool unavailable"
+    if returncode == 124:
+        return "timed out"
+    return default
+
+
+async def read_stream_limited(stream, limit, process):
+    data = bytearray()
+    truncated = False
+    while True:
+        chunk = await stream.read(4096)
+        if not chunk:
+            break
+        room = limit - len(data)
+        data += chunk[:room]
+        if len(chunk) > room:
+            truncated = True
+            process.kill()
+            break
+    return bytes(data), truncated
+
+
 async def run_command(args, timeout):
+    """Run args without a shell. Returns (returncode, stdout, stderr).
+
+    Output is capped at MAX_OUTPUT_BYTES per stream and the process is killed
+    on timeout, on overflow or on cancellation. Callers must not show stderr
+    to users.
+    """
     try:
         process = await asyncio.create_subprocess_exec(
             *args,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
-    except FileNotFoundError:
-        return 127, "", f"{args[0]} command not found"
-
+    except OSError:
+        return 127, "", ""
     try:
-        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout)
+        (out, truncated), (err, _) = await asyncio.wait_for(
+            asyncio.gather(
+                read_stream_limited(process.stdout, MAX_OUTPUT_BYTES, process),
+                read_stream_limited(process.stderr, MAX_OUTPUT_BYTES, process),
+            ),
+            timeout,
+        )
+        await asyncio.wait_for(process.wait(), 2)
     except asyncio.TimeoutError:
-        process.kill()
-        await process.communicate()
-        return 124, "", "timeout"
+        return 124, "", ""
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    returncode = 0 if truncated else process.returncode
+    return returncode, out.decode(errors="replace"), err.decode(errors="replace")
 
-    return (
-        process.returncode,
-        stdout.decode(errors="replace"),
-        stderr.decode(errors="replace"),
-    )
+
+async def resolve_for_probe(host, privileged):
+    """Resolve once and validate every address; the caller connects to the
+    returned IP, not to the name, so a second DNS answer cannot redirect it."""
+    try:
+        addresses = await asyncio.wait_for(resolve_host(host, 0), 4)
+    except (OSError, UnicodeError, asyncio.TimeoutError):
+        raise TargetError("unknown host")
+    if not addresses:
+        raise TargetError("unknown host")
+    for _family, address in addresses:
+        check_address(address, privileged)
+    return addresses[0][1].split("%", 1)[0]
 
 
 async def ping_command(update, context):
     if not await check_group(update):
         return
-
-    if not context.args or not safe_target(context.args[0]):
+    if len(context.args) != 1:
         await update.message.reply_text("📘 Usage:\n/ping <host>")
         return
-
-    target = context.args[0]
-    returncode, stdout, stderr = await run_command(
-        ["ping", "-c", "1", target],
-        timeout=3,
-    )
-
-    if returncode != 0:
-        reason = first_line(stderr or stdout, "unreachable")
+    privileged = is_superuser(update.effective_user.id)
+    try:
+        kind, target = parse_target(context.args[0])
+    except TargetError:
+        await update.message.reply_text(
+            "⚠ Invalid target. Use a hostname or IP address.\n\n📘 Usage:\n/ping <host>"
+        )
+        return
+    try:
+        if kind == "ip":
+            check_address(target, privileged)
+            destination = target
+        else:
+            check_hostname(target, privileged)
+            destination = await resolve_for_probe(target, privileged)
+        returncode, stdout, _stderr = await run_command(
+            ["ping", "-c", "1", "-W", "2", destination],
+            timeout=5,
+        )
+        failure = None if returncode == 0 else failure_reason(returncode, "unreachable")
+    except NotAllowedError:
+        returncode, stdout, failure = 1, "", "destination not allowed"
+    except TargetError as exc:
+        returncode, stdout, failure = 1, "", str(exc)
+    if failure:
         await update.message.reply_text(
             f"❌ Ping failed\n\n"
             f"target: {escape(target)}\n"
-            f"reason: {escape(reason)}",
+            f"reason: {failure}",
             parse_mode="HTML",
         )
         return
-
     match = re.search(r"time[=<]([0-9.]+)\s*ms", stdout)
     latency = f"{match.group(1)} ms" if match else "unknown"
-
     await update.message.reply_text(
         f"📡 Ping result\n\n"
         f"target: {escape(target)}\n"
@@ -245,35 +385,51 @@ async def ping_command(update, context):
 async def dns_command(update, context):
     if not await check_group(update):
         return
-
-    if not context.args or not safe_target(context.args[0]):
+    if not context.args:
         await update.message.reply_text("📘 Usage:\n/dns <domain> [record_type]")
         return
-
-    domain = context.args[0]
     record_type = context.args[1].upper() if len(context.args) > 1 else "A"
-
-    if record_type not in DNS_TYPES:
-        await update.message.reply_text("⚠️ Supported DNS types: A, AAAA, MX, TXT, NS, CNAME")
+    if len(context.args) > 2 or record_type not in DNS_TYPES:
+        await update.message.reply_text("⚠ Supported DNS types: A, AAAA, MX, TXT, NS, CNAME")
         return
-
-    returncode, stdout, stderr = await run_command(
-        ["dig", "+short", domain, record_type],
-        timeout=3,
-    )
-
-    records = [line for line in stdout.splitlines() if line.strip()]
-    if returncode != 0 or not records:
-        reason = first_line(stderr, "no records found")
+    privileged = is_superuser(update.effective_user.id)
+    try:
+        kind, domain = parse_target(context.args[0])
+        if kind != "host":
+            raise TargetError("invalid target")
+    except TargetError:
+        await update.message.reply_text(
+            "⚠ Invalid domain.\n\n📘 Usage:\n/dns <domain> [record_type]"
+        )
+        return
+    try:
+        check_hostname(domain, privileged)
+    except NotAllowedError:
+        failure, records = "destination not allowed", []
+    else:
+        # Fixed dig options and no user-controlled server or flags.
+        command = ["dig", "+short", "+time=2", "+tries=1"]
+        if not privileged:
+            command.append(f"@{DNS_RESOLVER}")
+        command += [domain, record_type]
+        returncode, stdout, _stderr = await run_command(command, timeout=6)
+        records = [
+            line.strip()
+            for line in stdout.splitlines()
+            if line.strip() and not line.startswith(";")
+        ]
+        failure = None
+        if returncode != 0 or not records:
+            failure = failure_reason(returncode, "no records found")
+    if failure:
         await update.message.reply_text(
             f"❌ DNS lookup failed\n\n"
             f"domain: {escape(domain)}\n"
             f"type: {record_type}\n"
-            f"reason: {escape(reason)}",
+            f"reason: {failure}",
             parse_mode="HTML",
         )
         return
-
     await update.message.reply_text(
         f"🌐 DNS lookup\n\n"
         f"domain: {escape(domain)}\n"
@@ -332,34 +488,46 @@ async def http_command(update, context):
 async def whois_command(update, context):
     if not await check_group(update):
         return
-
-    if not context.args or not safe_target(context.args[0]):
+    if len(context.args) != 1:
         await update.message.reply_text("📘 Usage:\n/whois <domain_or_ip>")
         return
-
-    target = context.args[0]
-    returncode, stdout, stderr = await run_command(
-        ["whois", target],
-        timeout=5,
-    )
-
-    lines = [
-        line.strip()
-        for line in stdout.splitlines()
-        if line.strip()
-        and not line.lstrip().startswith(("%", "#", ">>>"))
-    ]
-
-    if returncode != 0 or not lines:
-        reason = first_line(stderr, "no whois data found")
+    privileged = is_superuser(update.effective_user.id)
+    try:
+        kind, target = parse_target(context.args[0])
+    except TargetError:
+        await update.message.reply_text(
+            "⚠ Invalid target. Use a domain name or IP address.\n\n"
+            "📘 Usage:\n/whois <domain_or_ip>"
+        )
+        return
+    # whois only queries registry servers and never connects to the target,
+    # so hostnames are not resolved (unregistered domains stay lookup-able).
+    try:
+        if kind == "ip":
+            check_address(target, privileged)
+        else:
+            check_hostname(target, privileged)
+    except NotAllowedError:
+        lines, failure = [], "destination not allowed"
+    else:
+        returncode, stdout, _stderr = await run_command(["whois", target], timeout=8)
+        lines = [
+            line.strip()
+            for line in stdout.splitlines()
+            if line.strip()
+            and not line.lstrip().startswith(("%", "#", ">>>"))
+        ]
+        failure = None
+        if returncode != 0 or not lines:
+            failure = failure_reason(returncode, "no whois data found")
+    if failure:
         await update.message.reply_text(
             f"❌ Whois lookup failed\n\n"
             f"target: {escape(target)}\n"
-            f"reason: {escape(reason)}",
+            f"reason: {failure}",
             parse_mode="HTML",
         )
         return
-
     await update.message.reply_text(
         f"🌐 Whois result\n\n"
         f"<pre>{escape(trim_output(lines))}</pre>",
