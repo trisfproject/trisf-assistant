@@ -1,7 +1,9 @@
 import asyncio
 import html
 import json
+import datetime
 import logging
+import time
 import uuid
 
 from telegram.error import BadRequest, ChatMigrated, Forbidden, RetryAfter
@@ -40,6 +42,76 @@ SEND_TIMEOUT_SECONDS = 60
 RETRY_BASE_SECONDS = 60
 RETRY_MAX_SECONDS = 1800
 MARK_SENT_TRIES = 3
+
+# Health tracking (read by /health and /status). Updated only by the worker
+# loop below; it does not influence reminder processing.
+# last_ok is a heartbeat: set after every successful claim and after every
+# processed reminder, so a long batch is not mistaken for a stalled worker.
+HEALTHY_MAX_AGE_SECONDS = POLL_SECONDS * 3
+STALE_MAX_AGE_SECONDS = STALE_AFTER_SECONDS
+STARTUP_GRACE_SECONDS = POLL_SECONDS * 2
+HEALTH = {
+ "started": None,
+ "last_ok": None,
+ "last_ok_wall": None,
+ "consecutive_failures": 0,
+ "last_error": None,
+ "fatal": None,
+}
+
+
+def record_worker_start():
+ HEALTH.update(
+  started=time.monotonic(),
+  last_ok=None,
+  last_ok_wall=None,
+  consecutive_failures=0,
+  last_error=None,
+  fatal=None,
+ )
+
+
+def record_ok():
+ HEALTH["last_ok"] = time.monotonic()
+ HEALTH["last_ok_wall"] = datetime.datetime.now()
+ HEALTH["consecutive_failures"] = 0
+
+
+def record_failure(label):
+ HEALTH["consecutive_failures"] += 1
+ HEALTH["last_error"] = label
+
+
+def get_scheduler_health(task):
+ """Return (state, reason, last_ok_wall, age_seconds).
+
+ state is "healthy", "degraded" or "unhealthy". Only the exception class
+ name is ever exposed.
+ """
+ last_wall = HEALTH["last_ok_wall"]
+ if task is None:
+  return "unhealthy", "not running", last_wall, None
+ if task.done():
+  if HEALTH["fatal"]:
+   return "unhealthy", f"crashed ({HEALTH['fatal']})", last_wall, None
+  return "unhealthy", "stopped", last_wall, None
+ now = time.monotonic()
+ if HEALTH["last_ok"] is None:
+  if HEALTH["started"] is not None and now - HEALTH["started"] <= STARTUP_GRACE_SECONDS:
+   return "degraded", "starting, no cycle completed yet", None, None
+  reason = "no successful cycle yet"
+  if HEALTH["last_error"]:
+   reason += f" (last error: {HEALTH['last_error']})"
+  return "unhealthy", reason, None, None
+ age = int(now - HEALTH["last_ok"])
+ if age > STALE_MAX_AGE_SECONDS:
+  return "unhealthy", "stale, no recent activity", last_wall, age
+ if HEALTH["consecutive_failures"]:
+  return "degraded", f"last cycle failed ({HEALTH['last_error']})", last_wall, age
+ if age > HEALTHY_MAX_AGE_SECONDS:
+  return "degraded", "cycle delayed", last_wall, age
+ return "healthy", "running", last_wall, age
+
 
 # reminder id -> claim token for reminders Telegram accepted but whose "sent"
 # update failed. Retried every cycle and never re-sent by this process.
@@ -328,6 +400,7 @@ async def retry_unmarked():
 
 
 async def reminder_worker(app):
+ record_worker_start()
  try:
   while True:
    await retry_unmarked()
@@ -335,20 +408,28 @@ async def reminder_worker(app):
     try:
      token, rows = with_cursor(claim_due_reminders)
     except Exception as exc:
+     record_failure(type(exc).__name__)
      logger.error(
       "failed to claim due reminders (is the reminder delivery "
       "migration applied?): %s",
       type(exc).__name__,
      )
      break
+    record_ok()
     stopped = False
     for row in rows:
      if not await deliver_reminder(app, row, token):
+      record_failure("lease renewal failed")
       stopped = True
       break
+     record_ok()
     if stopped or len(rows) < BATCH_SIZE:
      break
    await asyncio.sleep(POLL_SECONDS)
  except asyncio.CancelledError:
   logger.info("reminder worker stopped")
+  raise
+ except Exception as exc:
+  HEALTH["fatal"] = type(exc).__name__
+  logger.error("reminder worker crashed: %s", type(exc).__name__)
   raise
