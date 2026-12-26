@@ -310,7 +310,9 @@ Help categories:
 📢 Channel
 ```
 
-The Admin category includes `/approvelist`, `/audit`, `/export`, and `/import`. Telegram supergroup admins also see `/admins`, `/promote`, `/demote`, `/del`, `/purge`, `/kick`, `/ban`, and `/unban`.
+The Notes category lists `#key`, `/notes`, `/save`, `/update`, `/delete`, the supported Markdown formatting, and `[button:Label](url)` URL buttons.
+
+The Admin category lists `/approve`, `/revoke`, `/approvelist`, `/update`, `/delete`, `/audit`, `/health`, and `/status`. Telegram group admins and owners also see the moderation commands `/admins`, `/promote`, `/demote`, `/del`, `/purge`, `/kick`, `/ban`, and `/unban`. A separate "Superuser only" section with `/export`, `/import`, `/allowgroup`, `/removegroup`, and `/allowedgroups` is shown to superusers only.
 
 ## Utility Commands
 

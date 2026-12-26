@@ -1,6 +1,8 @@
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
+from app.features.note_markdown import MAX_BUTTONS
+from app.features.notes import NOTES_PAGE_SIZE
 from app.permissions import is_superuser
 from app.runtime import OWNER_CONTACT, check_group, is_restricted_mode_blocked
 from app.messages import GROUP_NOT_ALLOWED
@@ -132,7 +134,27 @@ async def help_button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
         text = (
             "📌 Notes\n\n"
             "#<key>\n"
-            "/save <key> (approved only)"
+            "Open a saved note, e.g. #deploy\n\n"
+            "/notes\n"
+            f"List notes in this group ({NOTES_PAGE_SIZE} per page).\n\n"
+            "/save <key> <text>\n"
+            "Save a note (approved users, group admins and superuser).\n"
+            "Or reply to a message and send /save <key>.\n\n"
+            "/update <key> <text>\n"
+            "Replace an existing note (admins only).\n\n"
+            "/delete <key>\n"
+            "Delete a note (admins only).\n\n"
+            "Keys are single words without spaces. Text can have several lines.\n\n"
+            "Formatting\n"
+            "**bold**  *italic*  ~~strike~~\n"
+            "`code` or a block between two ``` lines\n"
+            "# Heading\n"
+            "- bullet   1. numbered\n"
+            "[text](https://example.com)\n\n"
+            f"URL buttons (up to {MAX_BUTTONS}, two per row)\n"
+            "[button:Label](https://example.com)\n"
+            "Put each on its own line. Buttons appear under the note and are not "
+            "shown as text. Only http and https links work."
         )
         await query.edit_message_text(
             text,
@@ -185,18 +207,23 @@ async def help_button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
         if show_admin:
             text = (
                 "🔐 Admin tools\n\n"
+                "/approve\n"
+                "Reply to a user to approve them, or use /approve <user_id>.\n\n"
+                "/revoke\n"
+                "Reply to a user, or use /revoke @username or /revoke <user_id>.\n\n"
                 "/approvelist\n"
                 "Show approved users in this group.\n\n"
+                "/update <key> <text>\n"
+                "/delete <key>\n"
+                "Change or remove a note (admins only).\n\n"
                 "/audit\n"
                 "Show recent audit log entries.\n\n"
                 "/audit <target>\n"
-                "Filter audit entries by target.\n\n"
-                "/export\n"
-                "Create a backup export.\n\n"
-                "/import\n"
-                "Restore data from a backup JSON file."
+                "Filter by target (a note key or a user ID).\n\n"
+                "/health\n"
+                "/status bot|db\n"
+                "Check bot and database health."
             )
-
             if show_admin_management:
                 text += (
                     "\n\n/admins\n"
@@ -215,6 +242,20 @@ async def help_button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
                     "Ban user from group.\n\n"
                     "/unban\n"
                     "Unban user."
+                )
+            if is_superuser(user_id):
+                text += (
+                    "\n\nSuperuser only\n\n"
+                    "/export\n"
+                    "Create a backup export (/export all for every group).\n\n"
+                    "/import\n"
+                    "Restore data from a backup JSON file.\n\n"
+                    "/allowgroup\n"
+                    "Allow this group to use the bot.\n\n"
+                    "/removegroup\n"
+                    "Remove this group from the allowed list.\n\n"
+                    "/allowedgroups\n"
+                    "List allowed groups."
                 )
         else:
             text = (
