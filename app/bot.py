@@ -4,8 +4,6 @@ import logging
 import re
 import sys
 import urllib.parse
-import contextlib
-import asyncio
 
 from dotenv import load_dotenv
 from telegram.ext import (
@@ -36,18 +34,11 @@ from app.features.backup import (
 from app.features.chatid import chatid
 from app.features.coffee import coffee_command
 from app.features.delete_message import delete_command
-from app.features.dns_audit import dns_audit_command
 from app.features.ghost import ghost_command
 from app.features.groups import allowedgroups, allowgroup, removegroup
 from app.features.health import health, status
 from app.features.help import help_button_handler, help_command
 from app.features.id import show_id
-from app.features.network import (
-    dns_command,
-    http_command,
-    ping_command,
-    whois_command,
-)
 from app.features.notes import delete, lookup, notes, save, update_note
 from app.features.oncall import oncall_handler
 from app.features.password import password_command
@@ -57,14 +48,11 @@ from app.features.pin import (
     unpin_command,
 )
 from app.features.purge import purge_command
-from app.features.reminders import remind
-from app.features.todos import todo
 from app.features.user_moderation import (
     ban_command,
     kick_command,
     unban_command,
 )
-from app.scheduler import reminder_worker
 
 load_dotenv()
 
@@ -81,7 +69,6 @@ SECRET_ENV_NAMES = (
     "DB_PASS",
     "MYSQL_PASSWORD",
     "MYSQL_ROOT_PASSWORD",
-    "CF_API_TOKEN",
 )
 MIN_SECRET_LENGTH = 4  # shorter values would corrupt ordinary log text
 REDACTED = "<redacted>"
@@ -204,8 +191,6 @@ def main():
     app.add_handler(CommandHandler("allowlist", allowedgroups))
     app.add_handler(CommandHandler("groups", allowedgroups))
 
-    app.add_handler(CommandHandler("todo", todo))
-    app.add_handler(CommandHandler("remind", remind))
     app.add_handler(CommandHandler("audit", audit))
     app.add_handler(CommandHandler("afk", afk_command))
     app.add_handler(CommandHandler("oncall", oncall_handler), group=-1)
@@ -217,11 +202,6 @@ def main():
     app.add_handler(CommandHandler("status", status))
     app.add_handler(CommandHandler("id", show_id))
     app.add_handler(CommandHandler("chatid", chatid))
-    app.add_handler(CommandHandler("ping", ping_command))
-    app.add_handler(CommandHandler("dns", dns_command))
-    app.add_handler(CommandHandler("dns_audit", dns_audit_command))
-    app.add_handler(CommandHandler("http", http_command))
-    app.add_handler(CommandHandler("whois", whois_command))
     app.add_handler(CommandHandler("pw", password_command))
     app.add_handler(CommandHandler("coffee", coffee_command))
     app.add_handler(CommandHandler("ghost", ghost_command))
@@ -242,24 +222,6 @@ def main():
     app.add_handler(MessageHandler(filters.TEXT, lookup))
     app.add_handler(MessageHandler(filters.ALL, afk_check_mentions), group=1)
     app.add_handler(MessageHandler(filters.ALL, afk_auto_clear), group=2)
-
-    async def post_init(app):
-        app.bot_data["reminder_worker_task"] = asyncio.create_task(
-            reminder_worker(app)
-        )
-
-    async def stop_background_tasks(app):
-        task = app.bot_data.pop("reminder_worker_task", None)
-        if not task:
-            return
-
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
-
-    app.post_init = post_init
-    app.post_stop = stop_background_tasks
-    app.post_shutdown = stop_background_tasks
 
     logger.info("trisf-assistant bot running")
 

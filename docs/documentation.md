@@ -2,7 +2,7 @@
 
 **trisf-assistant** is a Telegram assistant bot built for internal team workflows.
 
-It provides shared notes, todos, reminders, approvals, on-call tracking, and small operational utilities directly inside Telegram, with group data safely scoped by `chat_id` using MySQL.
+It provides shared notes, approvals, on-call tracking, and small operational utilities directly inside Telegram, with group data safely scoped by `chat_id` using MySQL.
 
 ## Implemented Commands
 
@@ -26,8 +26,6 @@ Current registered command handlers:
 /allowedgroups
 /allowlist
 /groups
-/todo
-/remind
 /audit
 /afk
 /oncall
@@ -38,11 +36,6 @@ Current registered command handlers:
 /status
 /id
 /chatid
-/ping
-/dns
-/dns_audit
-/http
-/whois
 /pw
 /coffee
 /ghost
@@ -104,7 +97,7 @@ OWNER_CONTACT=@trisf
 
 `SUPERUSER_IDS` is a comma-separated list of Telegram user IDs. Superusers bypass restricted mode and can run superuser-only commands.
 
-Approved users are stored per group in `approved_users`. Approved users can save notes, todos, and reminders in that group.
+Approved users are stored per group in `approved_users`. Approved users can save notes in that group.
 
 Allowed groups are stored in `allowed_groups`. In restricted mode, a group must be allowed before normal users can use commands.
 
@@ -174,84 +167,6 @@ Delete a note:
 ```
 
 Notes are stored in a per-group namespace using `chat_id`.
-
-## Todo
-
-List todos for the current group:
-
-```text
-/todo
-```
-
-Add a todo:
-
-```text
-/todo add restart nginx
-```
-
-Response:
-
-```text
-📝 Todo added
-```
-
-Backward-compatible add:
-
-```text
-/todo check backup server
-```
-
-Mark a todo as completed:
-
-```text
-/todo done <id>
-/todo complete <id>
-```
-
-Delete a todo:
-
-```text
-/todo delete <id>
-```
-
-Todo list output uses permanent database IDs:
-
-```text
-📝 Todo list
-
-#12 restart nginx
-#14 check backup cron
-```
-
-Todo items use permanent IDs (example: `#12`). IDs remain stable even if other todos are deleted.
-
-`done` marks the todo as completed. `delete` removes the row.
-
-## Reminders
-
-Create reminders:
-
-```text
-/remind 10m restart nginx
-/remind 2h deploy staging
-/remind 1d backup database
-```
-
-Supported units are `m`, `h`, and `d`. The scheduler worker sends due reminders in the background.
-
-Reminder scheduling replies mention the requester:
-
-```text
-⏰ Reminder scheduled for <user> in 10 minutes
-```
-
-Due reminders are sent back to the chat or forum topic where they were created:
-
-```text
-⏰ Reminder for <user>
-
-restart nginx
-```
 
 ## Group Access
 
@@ -359,10 +274,7 @@ Help categories:
 
 ```text
 📌 Notes
-📋 Tasks
 📍 Messages
-⏰ Reminders
-🌐 Network
 👤 Info
 🧰 Utilities
 🔐 Admin
@@ -370,198 +282,6 @@ Help categories:
 ```
 
 The Admin category includes `/approvelist`, `/audit`, `/export`, and `/import`. Telegram supergroup admins also see `/admins`, `/promote`, `/demote`, `/del`, `/purge`, `/kick`, `/ban`, and `/unban`.
-
-## Network Utility Commands
-
-Check host reachability and latency:
-
-```text
-/ping <host>
-```
-
-Example:
-
-```text
-/ping google.com
-```
-
-Response format:
-
-```text
-📡 Ping result
-
-target:
-latency:
-status:
-```
-
-Query DNS records:
-
-```text
-/dns <domain> [record_type]
-```
-
-The default record type is `A`. Supported record types are:
-
-```text
-A
-AAAA
-MX
-TXT
-NS
-CNAME
-```
-
-Examples:
-
-```text
-/dns google.com
-/dns google.com mx
-```
-
-Response format:
-
-```text
-🌐 DNS lookup
-
-domain:
-type:
-
-records
-```
-
-Check HTTP endpoint availability:
-
-```text
-/http <url>
-```
-
-If the URL has no scheme, the bot prepends `https://`.
-
-Response format:
-
-```text
-🌐 HTTP check
-
-url:
-status:
-latency:
-server:
-content-type:
-```
-
-Lookup domain or IP ownership information:
-
-```text
-/whois <domain_or_ip>
-```
-
-Example:
-
-```text
-/whois google.com
-```
-
-Response format:
-
-```text
-🌐 Whois result
-
-parsed registration info
-```
-
-## DNS Audit
-
-Audit a Cloudflare DNS zone:
-
-```text
-/dns_audit example.com
-```
-
-Exports:
-
-```text
-example.com_active.csv
-example.com_inactive.csv
-```
-
-Audit all Cloudflare zones:
-
-```text
-/dns_audit all
-```
-
-Exports CSV reports for every zone.
-
-DNS audit runs as a background task. The bot remains responsive and sends CSV results when the audit completes.
-
-CSV columns:
-
-```text
-record
-ip
-type
-status
-provider
-https_status
-```
-
-DNS audit uses HTTPS `HEAD` checks with redirects enabled. If an endpoint rejects `HEAD` with `405`, the bot retries with `GET`. Login redirects where the final URL contains `/login` are treated as active records. Cloudflare-origin errors `521-526`, other `5xx` responses, timeouts, and DNS failures are treated as inactive records.
-
-For `A` records, DNS audit always uses the Cloudflare API record `content` value as the origin IP instead of resolving the public DNS name, so proxied records do not report Cloudflare edge IPs. For `CNAME` records, the bot resolves the CNAME target from `content`.
-
-DNS audit detects infrastructure provider automatically using ASN lookup.
-
-Supported provider detection:
-
-```text
-Huawei
-GCP
-AWS
-Azure
-Alibaba
-Tencent
-OCI
-Cloudflare
-Biznet
-Wowrack
-DigitalOcean
-Linode
-```
-
-The `provider` column appears inside exported CSV results, including inactive records that still resolve to an IP address.
-
-Requirements:
-
-```text
-CF_API_TOKEN environment variable
-cloudflare python SDK
-```
-
-Example:
-
-```env
-CF_API_TOKEN=xxxxx
-```
-
-Permission:
-
-```text
-Superuser only
-```
-
-Permissions required:
-
-```text
-Zone.Zone.Read
-Zone.DNS.Read
-```
-
-Scope:
-
-```text
-All zones
-```
 
 ## Utility Commands
 
@@ -954,7 +674,7 @@ Export current group data:
 /export
 ```
 
-Default export is group-scoped. It exports only the current `chat_id` for notes, todos, reminders, approvals, and on-call status.
+Default export is group-scoped. It exports only the current `chat_id` for notes, approvals, and on-call status.
 
 Export all groups data:
 
@@ -971,6 +691,8 @@ Import a backup:
 ```
 
 The bot asks for a JSON backup file. Upload the exported JSON document. Import restores rows for the current `chat_id`.
+
+Backups created by earlier versions may still contain `todos` and `reminders` tables. They are accepted and those tables are ignored.
 
 ## Health
 
@@ -996,7 +718,6 @@ Other implemented status targets:
 
 ```text
 /status bot
-/status scheduler
 ```
 
 Health and status commands require a group admin or superuser.

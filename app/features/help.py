@@ -29,14 +29,9 @@ def build_help_keyboard(show_admin=False):
     keyboard = [
         [
             InlineKeyboardButton("📌 Notes", callback_data="help_notes"),
-            InlineKeyboardButton("📋 Tasks", callback_data="help_tasks"),
-        ],
-        [
             InlineKeyboardButton("📍 Messages", callback_data="help_messages"),
-            InlineKeyboardButton("⏰ Reminders", callback_data="help_reminders"),
         ],
         [
-            InlineKeyboardButton("🌐 Network", callback_data="help_network"),
             InlineKeyboardButton("👤 Info", callback_data="help_info"),
         ],
     ]
@@ -145,21 +140,6 @@ async def help_button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
         )
         return
 
-    if data == "help_tasks":
-        text = (
-            "📋 Tasks\n\n"
-            "/todo\n"
-            "/todo done <id>\n"
-            "/todo add <text> (approved only)\n"
-            "/todo delete <id> (approved only)"
-        )
-
-        await query.edit_message_text(
-            text,
-            reply_markup=submenu_keyboard(),
-        )
-        return
-
     if data == "help_messages":
         await query.edit_message_text(
             "📍 Messages\n\n"
@@ -176,29 +156,6 @@ async def help_button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
         )
         return
 
-    if data == "help_reminders":
-        await query.edit_message_text(
-            "⏰ Reminders\n\n"
-            "/remind <time> <text>",
-            reply_markup=submenu_keyboard(),
-        )
-        return
-
-
-    if data == "help_network":
-        text = (
-            "🌐 Network tools\n\n"
-            "/ping <host>\n"
-            "/dns <domain> [type]\n"
-            "/http <url>\n"
-            "/whois <domain|ip>"
-        )
-
-        await query.edit_message_text(
-            text,
-            reply_markup=submenu_keyboard(),
-        )
-        return
 
     if data == "help_info":
         await query.edit_message_text(

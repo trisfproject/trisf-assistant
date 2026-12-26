@@ -7,7 +7,6 @@ import pymysql
 
 from app.messages import ACCESS_DENIED
 from app.runtime import BOT_MODE, format_uptime, is_admin
-from app.scheduler import get_scheduler_health
 
 logger = logging.getLogger(__name__)
 
@@ -63,28 +62,6 @@ async def check_database():
     return "healthy", f"connected ({latency} ms)", latency
 
 
-def format_age(seconds):
-    if seconds is None:
-        return "never"
-    if seconds < 60:
-        return f"{seconds}s ago"
-    if seconds < 3600:
-        return f"{seconds // 60}m ago"
-    return f"{seconds // 3600}h ago"
-
-
-def scheduler_report(context):
-    task = context.application.bot_data.get("reminder_worker_task")
-    state, reason, last_wall, age = get_scheduler_health(task)
-    if last_wall is None:
-        last = "never"
-    elif age is None:
-        last = f"{last_wall:%Y-%m-%d %H:%M:%S}"
-    else:
-        last = f"{last_wall:%Y-%m-%d %H:%M:%S} ({format_age(age)})"
-    return state, reason, last
-
-
 def bot_report(context):
     running = getattr(context.application, "running", True)
     if running:
@@ -98,14 +75,11 @@ async def health(update, context):
         return
     bot_state, bot_text = bot_report(context)
     db_state, db_text, _latency = await check_database()
-    sched_state, sched_reason, sched_last = scheduler_report(context)
-    overall = max((bot_state, db_state, sched_state), key=SEVERITY.get)
+    overall = max((bot_state, db_state), key=SEVERITY.get)
     msg = f"""🤖 trisf-assistant health check
 {ICONS[overall]} overall: {overall}
 🤖 bot: {bot_text}
 📊 database: {db_text}
-⏰ scheduler: {sched_reason} [{sched_state}]
-⏱ last scheduler cycle: {sched_last}
 ℹ mode: {BOT_MODE}
 🕔 uptime: {format_uptime()}
 """
@@ -118,7 +92,7 @@ async def status(update, context):
         return
     if not context.args:
         await update.message.reply_text(
-            "📘 Usage:\n/status bot\n/status db\n/status scheduler"
+            "📘 Usage:\n/status bot\n/status db"
         )
         return
     target = context.args[0]
@@ -133,13 +107,7 @@ async def status(update, context):
             await update.message.reply_text("❌ database: ERROR")
         else:
             await update.message.reply_text(f"📊 database {text}")
-    elif target == "scheduler":
-        state, reason, last = scheduler_report(context)
-        await update.message.reply_text(
-            f"⏰ scheduler: {state} ({reason})\n"
-            f"⏱ last successful cycle: {last}"
-        )
     else:
         await update.message.reply_text(
-            "📘 Usage:\n/status bot\n/status db\n/status scheduler"
+            "📘 Usage:\n/status bot\n/status db"
         )

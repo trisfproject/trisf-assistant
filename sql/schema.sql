@@ -36,30 +36,6 @@ CREATE TABLE audit_log (
  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE reminders (
- id INT AUTO_INCREMENT PRIMARY KEY,
- chat_id BIGINT,
- user_id BIGINT,
- message TEXT,
- remind_at DATETIME,
- sent BOOLEAN DEFAULT FALSE,
- status VARCHAR(16) NOT NULL DEFAULT 'pending',
- attempts INT NOT NULL DEFAULT 0,
- next_attempt_at DATETIME NULL,
- claimed_at DATETIME NULL,
- claim_token VARCHAR(32) NULL,
- INDEX idx_reminders_due (sent, status, remind_at)
-);
-
-CREATE TABLE todos (
- id INT AUTO_INCREMENT PRIMARY KEY,
- chat_id BIGINT,
- task TEXT,
- created_by BIGINT,
- completed BOOLEAN DEFAULT FALSE,
- created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-
 CREATE TABLE runbooks (
  id INT AUTO_INCREMENT PRIMARY KEY,
  chat_id BIGINT,

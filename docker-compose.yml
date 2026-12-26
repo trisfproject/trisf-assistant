@@ -28,7 +28,6 @@ services:
       - DB_CONNECT_RETRIES
       - DB_CONNECT_RETRY_DELAY
       - BACKUP_MAX_BYTES
-      - CF_API_TOKEN
     depends_on:
       - db
     volumes:
@@ -42,8 +41,6 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    cap_add:
-      - NET_RAW  # required by /ping
     deploy:
       resources:
         limits:

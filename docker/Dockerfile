@@ -13,14 +13,6 @@ RUN groupadd --system --gid 10001 app \
 
 WORKDIR /app
 
-# Runtime tools used by /ping, /dns and /whois. No compilers or build tools.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        dnsutils \
-        iputils-ping \
-        whois \
-    && rm -rf /var/lib/apt/lists/*
-
 COPY requirements.txt constraints.txt ./
 RUN pip install --no-cache-dir -r requirements.txt -c constraints.txt
 

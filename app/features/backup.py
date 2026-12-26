@@ -46,22 +46,6 @@ COLUMN_RULES = {
         "created_at": ("datetime", False, None),
         "updated_at": ("datetime", False, None),
     },
-    "todos": {
-        "id": ("int32", False, None),
-        "chat_id": ("int64", False, None),
-        "task": ("str", True, None),
-        "created_by": ("int64", False, None),
-        "completed": ("bool", False, None),
-        "created_at": ("datetime", False, None),
-    },
-    "reminders": {
-        "id": ("int32", False, None),
-        "chat_id": ("int64", False, None),
-        "user_id": ("int64", True, None),
-        "message": ("str", True, None),
-        "remind_at": ("datetime", True, None),
-        "sent": ("bool", False, None),
-    },
     "approvals": {
         "chat_id": ("int64", False, None),
         "user_id": ("int64", True, None),
@@ -85,10 +69,11 @@ UNIQUE_KEYS = {
     "approvals": ("user_id",),
 }
 ONE_ROW_TABLES = ("allowed_groups", "oncall_status")
+# Tables that earlier backups may still contain for removed features. They are
+# accepted when present (so old backup files still restore) but are ignored.
+LEGACY_IGNORED_TABLES = ("todos", "reminders")
 EXPORT_TABLE_KEYS = (
     "notes",
-    "todos",
-    "reminders",
     "approvals",
     "oncall_status",
 )
@@ -103,28 +88,6 @@ BACKUP_TABLES = {
             "created_by",
             "created_at",
             "updated_at",
-        ],
-    },
-    "todos": {
-        "table": "todos",
-        "columns": [
-            "id",
-            "chat_id",
-            "task",
-            "created_by",
-            "completed",
-            "created_at",
-        ],
-    },
-    "reminders": {
-        "table": "reminders",
-        "columns": [
-            "id",
-            "chat_id",
-            "user_id",
-            "message",
-            "remind_at",
-            "sent",
         ],
     },
     "approvals": {
@@ -157,8 +120,6 @@ BACKUP_TABLES = {
 
 PROGRESS_LABELS = [
     ("notes", "notes"),
-    ("todos", "todos"),
-    ("reminders", "reminders"),
     ("approvals", "approvals"),
     ("allowed_groups", "allowed_groups"),
     ("oncall_status", "oncall"),
@@ -269,13 +230,17 @@ def validate_backup(data, chat):
     tables = data.get("tables")
     if not isinstance(tables, dict):
         raise BackupError(INVALID_FORMAT)
-    if any(key not in COLUMN_RULES for key in tables):
+    if any(
+        key not in COLUMN_RULES and key not in LEGACY_IGNORED_TABLES
+        for key in tables
+    ):
         raise BackupError(INVALID_FORMAT)
     for key in EXPORT_TABLE_KEYS:
         if not isinstance(tables.get(key), list):
             raise BackupError(INVALID_FORMAT)
-    if "allowed_groups" in tables and not isinstance(tables["allowed_groups"], list):
-        raise BackupError(INVALID_FORMAT)
+    for key in ("allowed_groups",) + LEGACY_IGNORED_TABLES:
+        if key in tables and not isinstance(tables[key], list):
+            raise BackupError(INVALID_FORMAT)
     total = sum(len(rows) for rows in tables.values())
     if total > MAX_RECORDS_TOTAL or any(
         len(rows) > MAX_RECORDS_PER_TABLE for rows in tables.values()
@@ -292,6 +257,8 @@ def validate_backup(data, chat):
     result = {}
     kept = 0
     for key, rows in tables.items():
+        if key in LEGACY_IGNORED_TABLES:
+            continue
         rules = COLUMN_RULES[key]
         clean_rows = []
         seen = set()
@@ -350,10 +317,7 @@ def delete_existing_rows(key, chat):
 def insert_rows(key, rows, chat):
     config = BACKUP_TABLES[key]
     table = config["table"]
-    columns = [
-        column for column in config["columns"]
-        if not (key in ("todos", "reminders") and column == "id")
-    ]
+    columns = list(config["columns"])
     placeholders = ",".join(["%s"] * len(columns))
     cursor = conn.cursor()
 
