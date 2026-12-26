@@ -1,4 +1,5 @@
 import datetime
+import logging
 import os
 
 from dotenv import load_dotenv
@@ -10,21 +11,37 @@ from app.permissions import is_superuser
 
 load_dotenv()
 
+logger = logging.getLogger(__name__)
+
 BOT_MODE = os.getenv("BOT_MODE", "restricted")
 OWNER_CONTACT = os.getenv("OWNER_CONTACT", "@trisf")
 START_TIME = datetime.datetime.now()
 
 
 def log_action(chat, user, action, target="", meta=""):
-    cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO audit_log
-        (chat_id,user_id,action,target,metadata)
-        VALUES (%s,%s,%s,%s,%s)
-        """,
-        (chat, user, action, target, meta),
-    )
+    """Write one audit entry. Returns True if it was stored.
+
+    This runs after the main operation has already succeeded, so a failure to
+    write the audit row must not make the command look failed. Only the
+    exception class and the fixed action name are logged: never the target,
+    metadata or any note content.
+    """
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO audit_log
+            (chat_id,user_id,action,target,metadata)
+            VALUES (%s,%s,%s,%s,%s)
+            """,
+            (chat, user, action, target, meta),
+        )
+    except Exception as exc:
+        logger.error(
+            "audit log write failed (action=%s): %s", action, type(exc).__name__
+        )
+        return False
+    return True
 
 
 def format_uptime():

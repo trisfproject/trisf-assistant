@@ -136,7 +136,9 @@ async def save(update, context):
 
     if cursor.rowcount == 0:
         await update.message.reply_text(
-            "⚠️ Note already exists"
+            f"⚠️ Note already exists: {key}\n"
+            f"To change it, use (admins only):\n"
+            f"/update {key} <value>"
         )
         return
 
@@ -161,6 +163,22 @@ async def update_note(update, context):
     content = command_content(update, context.args[1:])
 
     cursor = conn.cursor()
+
+    # Existence is checked with a SELECT, not rowcount: MySQL reports 0
+    # affected rows for an UPDATE that leaves the row unchanged. The check and
+    # the update run with no await in between.
+    cursor.execute(
+        """
+        SELECT 1
+        FROM saved_notes
+        WHERE chat_id=%s AND key_name=%s
+        """,
+        (chat, key),
+    )
+
+    if cursor.fetchone() is None:
+        await update.message.reply_text(NOTE_NOT_FOUND)
+        return
 
     cursor.execute(
         """
@@ -200,11 +218,12 @@ async def delete(update, context):
         (chat, key),
     )
 
-    log_action(chat, update.effective_user.id, "delete", key)
-
+    # For DELETE, rowcount is the number of rows actually removed.
     if cursor.rowcount == 0:
         await update.message.reply_text(NOTE_NOT_FOUND)
         return
+
+    log_action(chat, update.effective_user.id, "delete", key)
 
     await update.message.reply_text(f"✅ Deleted note: {key}")
 
