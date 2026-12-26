@@ -1,9 +1,18 @@
 import html
+import logging
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.error import BadRequest
 
 from app.db import conn
-from app.messages import ACCESS_DENIED, EMOJI_PREFIXES, NOTE_NOT_FOUND, WRITE_DENIED
+from app.features.note_markdown import button_rows, escape, render_note
+from app.messages import ACCESS_DENIED, NOTE_NOT_FOUND, WRITE_DENIED
 from app.permissions import is_writer
 from app.runtime import check_group, is_admin, log_action
+
+logger = logging.getLogger(__name__)
+
+PLAIN_FALLBACK_LIMIT = 4000
 
 
 def command_content(update, fallback_args):
@@ -16,9 +25,52 @@ def command_content(update, fallback_args):
     return " ".join(fallback_args)
 
 
-def format_note_content(note_text):
-    prefix = "" if note_text.lstrip().startswith(EMOJI_PREFIXES) else "📝 "
-    return f"{prefix}<pre>{html.escape(note_text)}</pre>"
+def build_markup(buttons):
+    if not buttons:
+        return None
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton(label, url=url) for label, url in row]
+            for row in button_rows(buttons)
+        ]
+    )
+
+
+async def send_note(message, key, content):
+    """Show a note as normal Telegram text, with optional URL buttons.
+
+    The stored Markdown is rendered to safe HTML. If Telegram still rejects
+    the message, retry without the keyboard (buttons become plain links),
+    then as plain text, so a note is always shown.
+    """
+    rendered = render_note(content)
+    header = f"📌 {html.escape(key)}"
+    body = rendered.html
+    try:
+        await message.reply_text(
+            f"{header}\n\n{body}" if body else header,
+            parse_mode="HTML",
+            reply_markup=build_markup(rendered.buttons),
+        )
+        return
+    except BadRequest as exc:
+        logger.warning("note could not be sent as formatted text: %s", type(exc).__name__)
+    if rendered.buttons:
+        links = "\n".join(
+            f'<a href="{html.escape(url, quote=True)}">{escape(label)}</a>'
+            for label, url in rendered.buttons
+        )
+        body = f"{body}\n\n{links}" if body else links
+    try:
+        await message.reply_text(
+            f"{header}\n\n{body}" if body else header,
+            parse_mode="HTML",
+        )
+        return
+    except BadRequest as exc:
+        logger.warning("note could not be sent with links: %s", type(exc).__name__)
+    plain = f"📌 {key}\n\n{content or ''}"
+    await message.reply_text(plain[:PLAIN_FALLBACK_LIMIT])
 
 
 async def save(update, context):
@@ -185,10 +237,12 @@ async def lookup(update, context):
 
     chat = update.effective_chat.id
 
-    key = text[1:].split()[0]
+    parts = text[1:].split()
 
-    if not key:
+    if not parts:
         return
+
+    key = parts[0]
 
     cursor = conn.cursor()
 
@@ -204,8 +258,5 @@ async def lookup(update, context):
     row = cursor.fetchone()
 
     if row:
-        await update.message.reply_text(
-            f"📌 {html.escape(key)}\n\n<pre>{html.escape(row[0])}</pre>",
-            parse_mode="HTML",
-        )
+        await send_note(update.message, key, row[0])
         return

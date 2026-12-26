@@ -168,6 +168,35 @@ Delete a note:
 
 Notes are stored in a per-group namespace using `chat_id`.
 
+### Note formatting
+
+Notes are shown as normal Telegram text. Code formatting appears only when it is written in the note. The note is stored exactly as typed (Markdown source); it is converted to Telegram HTML only when displayed.
+
+Supported Markdown:
+```text
+**bold**   *italic*   ~~strikethrough~~
+# Heading   ## Heading
+- bullet item
+1. numbered item
+[link text](https://example.com)
+`inline code`
+```
+Fenced code blocks use triple backticks on their own lines, optionally with a language after the opening fence. Markdown inside code is not interpreted.
+
+Add URL buttons below the note with `button:` links on their own lines:
+```text
+# Google Apps (GApps)
+
+1. Pilih tipe CPU arm64.
+2. Pilih versi Android.
+
+[button:OpenGApps](https://opengapps.org)
+[button:BitGApps](https://example.com)
+```
+Button lines are not shown in the message. Buttons are placed two per row, up to 10 per note. Only `http` and `https` URLs are accepted; a `button:` or normal link with any other URL is shown as plain text. Without `button:` links no keyboard is attached.
+
+Formatting that cannot be rendered safely (for example overlapping `**` and `*`) is shown as plain text for that line. Existing plain-text notes keep working without changes. Because notes are no longer shown in a monospace block, column alignment with spaces is not preserved unless the text is placed in a fenced code block.
+
 ## Group Access
 
 Allow the current group:
