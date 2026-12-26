@@ -2,6 +2,12 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
 from app.features.audit import AUDIT_ACTIONS, AUDIT_PAGE_SIZE, VIEW_TTL_SECONDS
+from app.features.groups import (
+    CACHE_TTL_SECONDS as GROUPS_CACHE_TTL_SECONDS,
+    GROUPS_PAGE_SIZE,
+    MAX_CACHE_ENTRIES as GROUPS_CACHE_MAX,
+    VIEW_TTL_SECONDS as GROUPS_VIEW_TTL_SECONDS,
+)
 from app.features.note_markdown import MAX_BUTTONS
 from app.features.notes import NOTES_PAGE_SIZE
 from app.permissions import is_superuser
@@ -19,6 +25,8 @@ def describe_duration(seconds):
 
 AUDIT_ACTIONS_TEXT = ", ".join(AUDIT_ACTIONS[:-1]) + " or " + AUDIT_ACTIONS[-1]
 AUDIT_VIEW_TTL_TEXT = describe_duration(VIEW_TTL_SECONDS)
+GROUPS_CACHE_TTL_TEXT = describe_duration(GROUPS_CACHE_TTL_SECONDS)
+GROUPS_VIEW_TTL_TEXT = describe_duration(GROUPS_VIEW_TTL_SECONDS)
 
 
 async def can_view_admin(context, chat_id, user_id):
@@ -280,17 +288,33 @@ async def help_button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
                     "Restore data from a backup JSON file.\n\n"
                     "/allowgroup\n"
                     "Allow the current group or supergroup to use the bot.\n"
-                    "It only works inside a group or supergroup.\n\n"
+                    "Run it inside that group or supergroup. It takes no arguments.\n\n"
                     "/removegroup [chat_id]\n"
-                    "Remove the current group, or specify a chat ID to remove another entry.\n"
-                    "Use /removegroup <chat_id> to clean up legacy entries.\n"
+                    "Remove the current group, or one entry by chat ID.\n"
                     "Removing a positive ID can take away that user's DM access "
                     "in restricted mode.\n\n"
                     "/allowedgroups\n"
-                    "List allowed groups with their IDs and unverified chat type "
-                    "classifications.\n"
-                    "Types are guessed from the ID and are not verified through "
-                    "the Telegram API."
+                    "List allowed groups. Each entry shows the chat ID, the "
+                    "Telegram name when known, the chat type when Telegram "
+                    "returns one, and a status:\n"
+                    "available, unavailable, no access, migrated to <new id>, "
+                    "or check failed.\n"
+                    f"Up to {GROUPS_PAGE_SIZE} entries per page. "
+                    "Use Previous and Next when there is another page.\n"
+                    "Only the requester can use those buttons, only while they "
+                    "are still a superuser, and only in the chat where the list "
+                    "was opened.\n"
+                    f"Buttons expire after {GROUPS_VIEW_TTL_TEXT} or when the bot "
+                    "restarts.\n"
+                    f"A lookup other than check failed is cached for {GROUPS_CACHE_TTL_TEXT}, "
+                    f"up to {GROUPS_CACHE_MAX} entries. "
+                    "A check failed result is not cached. A timeout or a "
+                    "slow-down also marks the rest of that page as check failed.\n"
+                    "Migration shows the new ID only and does not change the "
+                    "allowlist. Unavailable and no-access entries stay until "
+                    "you remove them.\n"
+                    "If Telegram does not return a type, the ID is classified "
+                    "as unverified."
                 )
         else:
             text = (

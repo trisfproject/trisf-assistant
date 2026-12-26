@@ -207,7 +207,7 @@ Allow the current group:
 /allowgroup
 ```
 
-Run it inside the group or supergroup you want to allow. Only chats of type `group` or `supergroup` can be registered. It is refused in private chats, channels, and any other chat type, and it takes no arguments. The reply shows the group title and ID, and says the group is already allowed when it is already in the list.
+Run it inside the group or supergroup you want to allow. Only chats of type `group` or `supergroup` can be registered. It is refused in private chats, channels, and any other chat type. It takes no arguments: if you pass one, the bot shows the usage text and does not allow the chat. The reply shows the group title and ID, and says the group is already allowed when it is already in the list.
 
 Remove a group:
 
@@ -228,32 +228,76 @@ List allowed groups:
 /allowedgroups
 ```
 
-Example output:
+The list is every row in `allowed_groups`, ordered by chat ID. It is not limited to the chat where you run the command. An empty list replies `👥 No allowed groups found`.
+
+Each entry can show:
+
+- the chat ID
+- the Telegram name, when the lookup succeeds: the group title, or for a private chat the person's name or `@username`
+- the chat type returned by Telegram, when a type is returned
+- the check status
+
+A name longer than 80 characters is shortened. The name line is left out when Telegram did not provide a name. A successful lookup also leaves out the type line when no type was provided. Failed lookups still show the unverified type line described below.
+
+| Status | Meaning |
+| --- | --- |
+| `available` | Telegram returned the chat. |
+| `unavailable` | Telegram rejected the lookup. The row stays in the allowlist. |
+| `no access` | The bot cannot access the chat. The row stays in the allowlist. |
+| `migrated to <new_id>` | The group now has a new chat ID. The old row is kept and the new ID is not added. |
+| `check failed` | This entry was not confirmed. The failure is not cached. |
+
+`unavailable` and `no access` are not deleted automatically. Remove a row yourself with `/removegroup <chat_id>` if you no longer want it.
+
+A migrated group has to be allowed at its new ID by someone opening that supergroup and running `/allowgroup` there. Then remove the old ID with `/removegroup <chat_id>`. There is no command that writes the new ID for you.
+
+Example:
 
 ```text
-👥 Allowed Groups (2)
+👥 Allowed Groups (4)
 
 1. -1001234567890
+   Name: Ops
+   Type: supergroup
+   Status: available
+
+2. -1009876543210
+   Status: migrated to -1001111111111
+   ⚠ Old ID kept. Allow the new group, then remove this ID.
+
+3. -1001234567891
+   Status: unavailable
    Type: supergroup/channel (unverified)
 
-2. 842184946
+4. 842184946
+   Status: no access
    Type: private chat
    ⚠ Legacy entry
+
+⚠ Legacy entries are not groups. Remove one with /removegroup <chat_id>.
 ```
 
-The type is guessed from the ID only and is not verified through the Telegram API:
+The type in an `available` entry is the type Telegram returned (`private`, `group`, `supergroup`, or `channel`). It is not guessed from the ID. `migrated to <new_id>` does not include a type line.
+
+When Telegram does not return a type (`unavailable`, `no access`, or `check failed`), the type line is an unverified classification of the ID:
 
 | Chat ID | Shown as |
 | --- | --- |
-| Positive | `private chat`, marked `⚠ Legacy entry` |
+| Positive | `private chat` |
 | `-1000000000000` or lower (the `-100…` form) | `supergroup/channel (unverified)` |
 | Any other negative ID | `group (unverified)` |
 
-A supergroup and a channel cannot be told apart from the ID, so both show as `supergroup/channel (unverified)`.
+A supergroup and a channel cannot be told apart from the ID alone, so both use `supergroup/channel (unverified)` until a lookup succeeds.
 
-Legacy entries: earlier versions saved whichever chat `/allowgroup` was typed in, including private chats, so an ID of a user can appear in the list. These entries are never removed automatically. They still allow that user's direct messages in restricted mode until you remove them with `/removegroup <chat_id>`. When the list contains legacy entries, a line under it reminds you of this command.
+A positive ID is always marked `⚠ Legacy entry`, including when Telegram did verify it as `private`. Earlier versions saved whichever chat `/allowgroup` was typed in, so a user's ID can appear in the list. These rows are never removed automatically. They still allow that user's direct messages in restricted mode until you remove them with `/removegroup <chat_id>`. When the list contains any legacy entry, the reminder line in the example is shown under every page.
 
-Long lists: the heading always shows the total number of entries. If the list does not fit in one Telegram message, only the first entries are shown, followed by a line such as `Showing 60 of 155 entries. 95 not shown.` There is no paging yet.
+Long lists show 15 entries per page. The heading always includes the total. When there is more than one page, the message also shows `Page 1/2` and Previous and Next buttons. The first page has Next only, and the last page has Previous only. One page has no buttons.
+
+Only the user who opened the list can use the buttons, and only in the chat where that message was sent. Another superuser cannot use them. The opener must still be a superuser when the button is pressed. The buttons stop working after 1 hour or when the bot restarts; run `/allowedgroups` again.
+
+A result other than `check failed` is kept in memory for 10 minutes, up to 500 chats. `check failed` is not stored, so a later list asks Telegram about that chat again unless an earlier result for it is already cached. The cache is dropped when the bot restarts.
+
+If Telegram tells the bot to slow down, or a lookup times out, the rest of that page is not looked up. Those later rows are also shown as `check failed`, and that failure is not written to the cache. Any other lookup error stays on that one entry. If the list itself cannot be loaded, the bot replies `⚠ Could not load the group list. Please try again.` and does not change the allowlist.
 
 ## Identifier Commands
 
