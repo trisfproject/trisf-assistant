@@ -199,17 +199,26 @@ Formatting that cannot be rendered safely (for example overlapping `**` and `*`)
 
 ## Group Access
 
+These commands require a superuser.
+
 Allow the current group:
 
 ```text
 /allowgroup
 ```
 
-Remove the current group:
+Run it inside the group or supergroup you want to allow. Only chats of type `group` or `supergroup` can be registered. It is refused in private chats, channels, and any other chat type, and it takes no arguments. The reply shows the group title and ID, and says the group is already allowed when it is already in the list.
+
+Remove a group:
 
 ```text
 /removegroup
+/removegroup <chat_id>
 ```
+
+Without an argument it removes the chat where the command is run. With one numeric chat ID it removes that entry from any chat, which is how to clean up groups the bot can no longer see and legacy entries. The reply confirms the removal only when an entry was actually deleted; otherwise it says the chat is not in the allowed list. An invalid ID or more than one argument shows the usage text.
+
+Removing a positive ID (a private chat) can take away that user's access in direct messages while `BOT_MODE=restricted`, because their direct chat is allowed only by that entry. The reply includes a warning when this happens.
 
 List allowed groups:
 
@@ -219,7 +228,32 @@ List allowed groups:
 /allowedgroups
 ```
 
-These commands require a superuser.
+Example output:
+
+```text
+👥 Allowed Groups (2)
+
+1. -1001234567890
+   Type: supergroup/channel (unverified)
+
+2. 842184946
+   Type: private chat
+   ⚠ Legacy entry
+```
+
+The type is guessed from the ID only and is not verified through the Telegram API:
+
+| Chat ID | Shown as |
+| --- | --- |
+| Positive | `private chat`, marked `⚠ Legacy entry` |
+| `-1000000000000` or lower (the `-100…` form) | `supergroup/channel (unverified)` |
+| Any other negative ID | `group (unverified)` |
+
+A supergroup and a channel cannot be told apart from the ID, so both show as `supergroup/channel (unverified)`.
+
+Legacy entries: earlier versions saved whichever chat `/allowgroup` was typed in, including private chats, so an ID of a user can appear in the list. These entries are never removed automatically. They still allow that user's direct messages in restricted mode until you remove them with `/removegroup <chat_id>`. When the list contains legacy entries, a line under it reminds you of this command.
+
+Long lists: the heading always shows the total number of entries. If the list does not fit in one Telegram message, only the first entries are shown, followed by a line such as `Showing 60 of 155 entries. 95 not shown.` There is no paging yet.
 
 ## Identifier Commands
 

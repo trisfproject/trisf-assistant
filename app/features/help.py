@@ -279,11 +279,18 @@ async def help_button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
                     "/import\n"
                     "Restore data from a backup JSON file.\n\n"
                     "/allowgroup\n"
-                    "Allow this group to use the bot.\n\n"
-                    "/removegroup\n"
-                    "Remove this group from the allowed list.\n\n"
+                    "Allow the current group or supergroup to use the bot.\n"
+                    "It only works inside a group or supergroup.\n\n"
+                    "/removegroup [chat_id]\n"
+                    "Remove the current group, or specify a chat ID to remove another entry.\n"
+                    "Use /removegroup <chat_id> to clean up legacy entries.\n"
+                    "Removing a positive ID can take away that user's DM access "
+                    "in restricted mode.\n\n"
                     "/allowedgroups\n"
-                    "List allowed groups."
+                    "List allowed groups with their IDs and unverified chat type "
+                    "classifications.\n"
+                    "Types are guessed from the ID and are not verified through "
+                    "the Telegram API."
                 )
         else:
             text = (
