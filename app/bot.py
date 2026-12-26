@@ -35,7 +35,7 @@ from app.features.chatid import chatid
 from app.features.coffee import coffee_command
 from app.features.delete_message import delete_command
 from app.features.ghost import ghost_command
-from app.features.groups import allowedgroups, allowgroup, removegroup
+from app.features.groups import allowedgroups, allowgroup, groups_page_handler, removegroup
 from app.features.health import health, status
 from app.features.help import help_button_handler, help_command
 from app.features.id import show_id
@@ -221,6 +221,7 @@ def main():
     app.add_handler(CallbackQueryHandler(help_button_handler, pattern="^help_"))
     app.add_handler(CallbackQueryHandler(notes_page_handler, pattern="^notes_p_"))
     app.add_handler(CallbackQueryHandler(audit_page_handler, pattern="^audit_p_"))
+    app.add_handler(CallbackQueryHandler(groups_page_handler, pattern="^groups_p_"))
 
     app.add_handler(
         MessageHandler(
