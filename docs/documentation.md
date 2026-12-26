@@ -681,17 +681,40 @@ When the AFK user sends any new message, the bot clears the AFK status automatic
 
 ## Audit
 
-Show recent audit entries for the current group:
+Show recent audit entries for the current group, newest first, 10 per page:
 
 ```text
 /audit
 ```
 
-Filter by target:
+The audit log records note changes (`save`, `update`, `delete`) and approval changes (`approve`, `revoke`).
+
+Filter by action (`save`, `update`, `delete`, `approve` or `revoke`):
+
+```text
+/audit delete
+```
+
+Filter by target. The target is what the activity was applied to: a note key, or the user ID for `approve` and `revoke`:
 
 ```text
 /audit deploy
+/audit 12345678
 ```
+
+The first argument is read as an action when it is one of the action names above, so `/audit delete` shows deletions. To look up a target that is named like an action, for example a note called `delete`, use the explicit form:
+
+```text
+/audit target delete
+```
+
+Filter by the actor, the user who performed the activity: reply to one of that user's messages with `/audit`. A reply can be combined with an action or a target, for example replying with `/audit delete` shows only that user's deletions. The reply filter matches the user who did the action, not the target.
+
+```text
+/audit    (as a reply to a user's message)
+```
+
+Each result shows the total number of entries, the active filter, and the current page. Use the Previous and Next buttons to move between pages. Only the admin who ran the command can use the buttons, and they stop working after 1 hour or when the bot restarts; run `/audit` again to get a fresh list.
 
 Audit entries are stored per group.
 

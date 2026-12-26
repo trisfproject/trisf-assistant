@@ -1,11 +1,24 @@
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
+from app.features.audit import AUDIT_ACTIONS, AUDIT_PAGE_SIZE, VIEW_TTL_SECONDS
 from app.features.note_markdown import MAX_BUTTONS
 from app.features.notes import NOTES_PAGE_SIZE
 from app.permissions import is_superuser
 from app.runtime import OWNER_CONTACT, check_group, is_restricted_mode_blocked
 from app.messages import GROUP_NOT_ALLOWED
+
+
+def describe_duration(seconds):
+    if seconds % 3600 == 0:
+        amount, unit = seconds // 3600, "hour"
+    else:
+        amount, unit = max(1, seconds // 60), "minute"
+    return f"{amount} {unit}" + ("" if amount == 1 else "s")
+
+
+AUDIT_ACTIONS_TEXT = ", ".join(AUDIT_ACTIONS[:-1]) + " or " + AUDIT_ACTIONS[-1]
+AUDIT_VIEW_TTL_TEXT = describe_duration(VIEW_TTL_SECONDS)
 
 
 async def can_view_admin(context, chat_id, user_id):
@@ -217,9 +230,24 @@ async def help_button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
                 "/delete <key>\n"
                 "Change or remove a note (admins only).\n\n"
                 "/audit\n"
-                "Show recent audit log entries.\n\n"
+                "Show recent activity in this group.\n\n"
+                "/audit <action>\n"
+                f"Filter by action: {AUDIT_ACTIONS_TEXT}.\n\n"
                 "/audit <target>\n"
-                "Filter by target (a note key or a user ID).\n\n"
+                "Filter by target (note key or user ID): what was acted on, "
+                "not who did it.\n\n"
+                "/audit target <value>\n"
+                "Filter a target whose name matches an action keyword.\n"
+                "/audit delete = action delete. "
+                "/audit target delete = target named delete.\n\n"
+                "/audit (as a reply)\n"
+                "Reply to a user's message to filter activity by the actor, "
+                "the user who performed it. Can be combined with an action "
+                "or target.\n\n"
+                f"Results show {AUDIT_PAGE_SIZE} entries per page. "
+                "Use Previous and Next to navigate.\n"
+                f"Audit pagination buttons expire after {AUDIT_VIEW_TTL_TEXT} "
+                "or when the bot restarts.\n\n"
                 "/health\n"
                 "/status bot|db\n"
                 "Check bot and database health."
