@@ -25,7 +25,7 @@ from app.features.afk import (
     afk_check_mentions,
     afk_command,
 )
-from app.features.audit import audit
+from app.features.audit import audit, audit_page_handler
 from app.features.backup import (
     export_handler,
     import_document_handler,
@@ -220,6 +220,7 @@ def main():
     )
     app.add_handler(CallbackQueryHandler(help_button_handler, pattern="^help_"))
     app.add_handler(CallbackQueryHandler(notes_page_handler, pattern="^notes_p_"))
+    app.add_handler(CallbackQueryHandler(audit_page_handler, pattern="^audit_p_"))
 
     app.add_handler(
         MessageHandler(
