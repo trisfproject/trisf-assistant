@@ -39,7 +39,14 @@ from app.features.groups import allowedgroups, allowgroup, removegroup
 from app.features.health import health, status
 from app.features.help import help_button_handler, help_command
 from app.features.id import show_id
-from app.features.notes import delete, lookup, notes, save, update_note
+from app.features.notes import (
+    delete,
+    lookup,
+    notes,
+    notes_page_handler,
+    save,
+    update_note,
+)
 from app.features.oncall import oncall_handler
 from app.features.password import password_command
 from app.features.pin import (
@@ -212,6 +219,7 @@ def main():
         group=-1,
     )
     app.add_handler(CallbackQueryHandler(help_button_handler, pattern="^help_"))
+    app.add_handler(CallbackQueryHandler(notes_page_handler, pattern="^notes_p_"))
 
     app.add_handler(
         MessageHandler(

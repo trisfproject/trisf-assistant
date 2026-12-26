@@ -1,5 +1,6 @@
 import html
 import logging
+import re
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import BadRequest
@@ -8,11 +9,27 @@ from app.db import conn
 from app.features.note_markdown import button_rows, escape, render_note
 from app.messages import ACCESS_DENIED, NOTE_NOT_FOUND, WRITE_DENIED
 from app.permissions import is_writer
-from app.runtime import check_group, is_admin, log_action
+from app.runtime import (
+    OWNER_CONTACT,
+    check_group,
+    is_admin,
+    is_restricted_mode_blocked,
+    log_action,
+)
+from app.messages import GROUP_NOT_ALLOWED
 
 logger = logging.getLogger(__name__)
 
 PLAIN_FALLBACK_LIMIT = 4000
+NOTES_PAGE_SIZE = 15
+# [0-9] and \Z, not \d and $: those would also accept other Unicode digits and a trailing newline.
+NOTES_PAGE_CALLBACK_RE = re.compile(r"^notes_p_([0-9]{1,16})_([0-9]{1,6})\Z")
+# Telegram answers these when a callback query is too old to be answered.
+EXPIRED_QUERY_MARKERS = (
+    "query is too old",
+    "response timeout expired",
+    "query id is invalid",
+)
 
 
 def command_content(update, fallback_args):
@@ -192,15 +209,8 @@ async def delete(update, context):
     await update.message.reply_text(f"✅ Deleted note: {key}")
 
 
-async def notes(update, context):
-
-    if not await check_group(update):
-        return
-
-    chat = update.effective_chat.id
-
+def fetch_note_keys(chat):
     cursor = conn.cursor()
-
     cursor.execute(
         """
         SELECT key_name
@@ -210,19 +220,101 @@ async def notes(update, context):
         """,
         (chat,),
     )
+    keys = [row[0] for row in cursor.fetchall()]
+    return sorted(keys, key=lambda key: (key.casefold(), key))
 
-    rows = cursor.fetchall()
 
-    if not rows:
-        await update.message.reply_text("📝 No notes found")
+def notes_page_count(total):
+    return max(1, -(-total // NOTES_PAGE_SIZE))
+
+
+def build_notes_page(keys, page, user_id):
+    """Return (html_text, markup_or_None, page) for a 1-based page number."""
+    total = len(keys)
+    pages = notes_page_count(total)
+    page = min(max(page, 1), pages)
+    start = (page - 1) * NOTES_PAGE_SIZE
+    noun = "note" if total == 1 else "notes"
+    lines = [f"📒 <b>Available Notes</b> ({total} {noun})", ""]
+    for number, key in enumerate(keys[start:start + NOTES_PAGE_SIZE], start + 1):
+        lines.append(f"{number}. {html.escape(key)}")
+    if pages > 1:
+        lines += ["", f"Page {page}/{pages}"]
+    buttons = []
+    if page > 1:
+        buttons.append(
+            InlineKeyboardButton("⬅ Previous", callback_data=f"notes_p_{user_id}_{page - 1}")
+        )
+    if page < pages:
+        buttons.append(
+            InlineKeyboardButton("Next ➡", callback_data=f"notes_p_{user_id}_{page + 1}")
+        )
+    markup = InlineKeyboardMarkup([buttons]) if buttons else None
+    return "\n".join(lines), markup, page
+
+
+async def answer_callback(query, *args, **kwargs):
+    """Answer a callback query, ignoring only an expired or invalid query."""
+    try:
+        await query.answer(*args, **kwargs)
+        return True
+    except BadRequest as exc:
+        if not any(marker in str(exc).lower() for marker in EXPIRED_QUERY_MARKERS):
+            raise
+        return False
+
+
+async def notes(update, context):
+    if not await check_group(update):
         return
+    chat = update.effective_chat.id
+    keys = fetch_note_keys(chat)
+    if not keys:
+        await update.message.reply_text(
+            "📒 No notes saved yet.\n\nCreate one with:\n/save key value"
+        )
+        return
+    text, markup, _page = build_notes_page(keys, 1, update.effective_user.id)
+    await update.message.reply_text(text, parse_mode="HTML", reply_markup=markup)
 
-    msg = "📝 Available notes:\n\n"
 
-    for r in rows:
-        msg += r[0] + "\n"
+async def notes_page_handler(update, context):
+    """Previous/Next buttons of the /notes list.
 
-    await update.message.reply_text(msg)
+    The chat comes from the message the button is attached to, never from the
+    callback data. Only the user who requested the list can page through it.
+    """
+    query = update.callback_query
+    if not query:
+        return
+    match = NOTES_PAGE_CALLBACK_RE.match(query.data or "")
+    if not match or not query.from_user or not query.message or not query.message.chat:
+        await answer_callback(query)
+        return
+    owner_id, page = int(match.group(1)), int(match.group(2))
+    chat_id = query.message.chat.id
+    user_id = query.from_user.id
+    if is_restricted_mode_blocked(chat_id, user_id):
+        await answer_callback(query, GROUP_NOT_ALLOWED(OWNER_CONTACT), show_alert=True)
+        return
+    if user_id != owner_id:
+        await answer_callback(
+            query, "This list was requested by another user.", show_alert=True
+        )
+        return
+    await answer_callback(query)
+    keys = fetch_note_keys(chat_id)
+    if keys:
+        text, markup, _page = build_notes_page(keys, page, owner_id)
+        kwargs = {"parse_mode": "HTML", "reply_markup": markup}
+    else:
+        text, kwargs = "📒 No notes saved yet.\n\nCreate one with:\n/save key value", {}
+    try:
+        await query.edit_message_text(text, **kwargs)
+    except BadRequest as exc:
+        # Pressing the same button twice re-sends identical content.
+        if "message is not modified" not in str(exc).lower():
+            raise
 
 
 async def lookup(update, context):
